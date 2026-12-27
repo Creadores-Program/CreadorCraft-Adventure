@@ -42,7 +42,7 @@ node node_modules/uglify-js/bin/uglifyjs dist/retrodual2d.js \
 # 4) Validar que el min.js también sea ES3 puro
 node build/check-es3.js dist/retrodual2d.min.js
 # banner de licencia
-sed -i '1i /*! RetroDual2D Engine v1.0.0 | (c) 2026 Creadores Program Entertainment | ES3 (ECMA-262 3rd ed.) | https://github.com/Creadores-Program */' dist/retrodual2d.min.js
+sed -i '1i /*! RetroDual2D Engine v1.0.0 | (c) 2026 Creadores Program | ES3 (ECMA-262 3rd ed.) | https://github.com/Creadores-Program */' dist/retrodual2d.min.js
 
 echo "   dist/retrodual2d.min.js generado"
 ls -la dist/
