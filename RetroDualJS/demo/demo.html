@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RetroDual2D Engine — Demo CreadorCraft</title>
+<style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #10131A; font-family: sans-serif; }
+    #wrap { display: block; width: 100%; height: 100%; }
+    #game { position: relative; width: 100%; height: 100%; overflow: hidden; }
+    #bar {
+        position: fixed; left: 0; top: 0; right: 0; z-index: 50;
+        background: rgba(10, 12, 18, 0.92); color: #E8ECF4;
+        padding: 6px 10px; font-size: 12px;
+    }
+    #bar b { color: #7FD1FF; }
+    #bar .btn {
+        display: inline-block; cursor: pointer; margin-left: 8px;
+        background: #2A3346; border: 1px solid #55607A; border-radius: 4px;
+        padding: 2px 8px; color: #E8ECF4;
+    }
+    #note { color: #9AA3B5; }
+</style>
+</head>
+<body>
+<div id="bar">
+    <b>RetroDual2D Engine</b> — Demo CreadorCraft (Max)
+    <span class="btn" id="btn-inv">Inventario</span>
+    <span class="btn" id="btn-pause">Pausa</span>
+    <span class="btn" id="btn-ui">UI Servidor</span>
+    <span id="note">Teclado: A/D mover, W saltar · Clic/touch: interactuar · Gamepad: A/B interact, X inv, Y chat, Start pausa</span>
+</div>
+<div id="wrap"><div id="game"></div></div>
+<script src="../dist/retrodual2d.min.js"></script>
+<script>
+/* Demo sin servidor: alimenta el motor con paquetes del protocolo
+ * construidos localmente (los mismos bytes que enviaría el servidor). */
+var RD = window.RD2D, C = RD.config;
+
+/* ------- Imágenes PNG embebidas (data URIs generadas en canvas) ------- */
+/* La demo genera texturas proceduralmente para no depender de red:
+ * 1: bloque de pasto, 2: bloque de piedra, 3: líquido (agua),
+ * 4: void (sin colisión), 10: atlas de entidad de Max 64x64,
+ * 100: ítem espada, 101: ítem poción */
+function texCanvas(w, h, painter) {
+    var cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    var ctx = cv.getContext('2d');
+    var img = ctx.createImageData(w, h), x, y, i, c;
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            c = painter(x, y) || [0, 0, 0, 0];
+            i = (y * w + x) * 4;
+            img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = c[3];
+        }
+    }
+    ctx.putImageData(img, 0, 0);
+    return cv.toDataURL ? cv.toDataURL() : '';
+}
+
+function grassTex(x, y) {
+    if (y < 3) { return [46, 160, 48, 255]; }
+    if (y < 5) { return [110, 82, 50, 255]; }
+    var d = (x * 7 + y * 13) % 10;
+    return [120 + d, 90 + d / 2, 60, 255];
+}
+function stoneTex(x, y) {
+    var d = (x * 5 + y * 11) % 16;
+    return [110 + d, 112 + d, 118 + d, 255];
+}
+function waterTex(x, y) {
+    return [50, 90, 210, 150]; /* translúcido: líquido */
+}
+function voidTex(x, y) {
+    if ((x + y) % 2 === 0) { return [80, 80, 90, 255]; }
+    return [0, 0, 0, 0]; /* hueco: sin colisión */
+}
+/* Atlas de entidad 64x64: Max (4 cuadrantes 32x32) */
+function maxTex(x, y) {
+    var q = (x < 32 ? 0 : 1) + (y < 32 ? 0 : 2);
+    var lx = x % 32, ly = y % 32;
+    /* cuerpo: cabeza 10..22 x 4..14, torso 12..20 x 14..24, piernas 12..20 x 24..30 */
+    var head = lx >= 10 && lx < 22 && ly >= 4 && ly < 14;
+    var body = lx >= 12 && lx < 20 && ly >= 14 && ly < 24;
+    var legs = lx >= 12 && lx < 20 && ly >= 24 && ly < 30;
+    /* pose de salto (cuadrantes inferiores): piernas dobladas */
+    if (q >= 2 && legs) {
+        legs = ly >= 22 && ly < 28 && ((lx >= 10 && lx < 15) || (lx >= 17 && lx < 22));
+        body = lx >= 12 && lx < 20 && ly >= 14 && ly < 22;
+    }
+    /* brazo/mano según cuadrante (coordenadas documentadas) */
+    var hand = false;
+    if (q === 0) { hand = lx >= 22 && lx < 26 && ly >= 18 && ly < 22; }        /* (23,20) reposo */
+    if (q === 1) { hand = lx >= 24 && lx < 28 && ly >= 12 && ly < 16; }        /* (26,14) uso */
+    if (q === 2) { hand = lx >= 20 && lx < 24 && ly >= 16 && ly < 20; }        /* (22,18) salto reposo */
+    if (q === 3) { hand = lx >= 23 && lx < 27 && ly >= 13 && ly < 17; }        /* (25,15) salto uso */
+    if (head) { return [232, 180, 130, 255]; }        /* piel */
+    if (body) { return [40, 90, 200, 255]; }          /* camiseta azul */
+    if (legs) { return [60, 50, 120, 255]; }          /* pantalón */
+    if (hand) { return [232, 180, 130, 255]; }        /* mano */
+    return [0, 0, 0, 0];
+}
+function swordTex(x, y) {
+    if (x >= 7 && x < 9 && y >= 2 && y < 12) { return [200, 205, 215, 255]; }
+    if (x >= 5 && x < 11 && y >= 12 && y < 14) { return [120, 85, 40, 255]; }
+    return [0, 0, 0, 0];
+}
+function potionTex(x, y) {
+    if (x >= 5 && x < 11 && y >= 4 && y < 13) { return [200, 40, 80, 255]; }
+    if (x >= 6 && x < 10 && y >= 2 && y < 4) { return [150, 150, 160, 255]; }
+    return [0, 0, 0, 0];
+}
+
+/* ------- Instancia del motor ------- */
+var engine = new RetroDual2DEngine('game');
+
+/* Interceptar descargas: la demo usa texturas locales generadas.
+ * En producción, el TextureStore descarga de https://urlBase/... */
+(function () {
+    var dataUris = {
+        '1:1': texCanvas(16, 16, grassTex),
+        '1:2': texCanvas(16, 16, stoneTex),
+        '1:3': texCanvas(16, 16, waterTex),
+        '1:4': texCanvas(16, 16, voidTex),
+        '2:10': texCanvas(64, 64, maxTex),
+        '4:100': texCanvas(16, 16, swordTex),
+        '4:101': texCanvas(16, 16, potionTex)
+    };
+    var origRegister = engine.registerAsset;
+    engine.registerAsset = function (id, version, type) {
+        var key = type + ':' + id;
+        /* Registrar en el TextureStore y apuntar a la textura local */
+        origRegister.call(this, id, version, type);
+        var t = this.textures.get(key);
+        if (t && dataUris[key]) { t.url = dataUris[key]; }
+        return this;
+    };
+})();
+
+/* ------- Simular el flujo del servidor con bytes del protocolo ------- */
+function serverPacket(buildFn) {
+    var w = new RD.BinaryWriter();
+    buildFn(w);
+    return engine.parseServerPacket(w.toArrayBuffer());
+}
+
+/* 1) AssetsDatapacket: url base + manifiesto */
+serverPacket(function (w) {
+    w.ubyte(C.OP.ASSETS).string('demo.local/');
+    w.ushort(7);
+    w.ushort(1).ubyte(1).ubyte(C.ASSET_TYPE.BLOCK);
+    w.ushort(2).ubyte(1).ubyte(C.ASSET_TYPE.BLOCK);
+    w.ushort(3).ubyte(1).ubyte(C.ASSET_TYPE.BLOCK);
+    w.ushort(4).ubyte(1).ubyte(C.ASSET_TYPE.BLOCK);
+    w.ushort(10).ubyte(1).ubyte(C.ASSET_TYPE.ENTITY);
+    w.ushort(100).ubyte(1).ubyte(C.ASSET_TYPE.ITEM);
+    w.ushort(101).ubyte(1).ubyte(C.ASSET_TYPE.ITEM);
+});
+
+/* 2) LevelDatapacket: mundo 60x100 con colinas de pasto y piedra */
+serverPacket(function (w) {
+    var maxX = 60, maxY = 100;
+    var blocks = [], x, y, h;
+    for (x = 0; x < maxX; x++) {
+        /* altura del terreno con onda (más alta en los bordes para probar wrap) */
+        h = 92 + Math.round(Math.sin(x / 5.0) * 3 + Math.sin(x / 2.3) * 1);
+        for (y = 0; y < maxY; y++) {
+            if (y >= h + 3) { blocks.push(2); }          /* piedra */
+            else if (y >= h) { blocks.push(1); }         /* pasto */
+            else if (y === 60 && x % 17 === 0) { blocks.push(3); }  /* agua puntual */
+            else if (y === 70 && x % 23 === 0) { blocks.push(4); }  /* void puntual */
+            else { blocks.push(0); }
+        }
+    }
+    w.ubyte(C.OP.LEVEL).ushort(maxX);
+    var i, n = blocks.length;
+    for (i = 0; i < n; i++) { w.ushort(blocks[i]); }
+});
+
+/* 3) Líquidos y void */
+serverPacket(function (w) { w.ubyte(C.OP.SET_LIQUID_BLOCKS).ushort(1).ushort(3); });
+serverPacket(function (w) { w.ubyte(C.OP.SET_VOID_BLOCKS).ushort(1).ushort(4); });
+
+/* 4) Ambiente + hora + clima */
+serverPacket(function (w) { w.ubyte(C.OP.SET_AMBIENT).boolean(true); });
+serverPacket(function (w) { w.ubyte(C.OP.SET_TIME).ushort(6000); });
+serverPacket(function (w) { w.ubyte(C.OP.SET_WEATHER).ubyte(C.WEATHER.CLEAR); });
+
+/* 5) Jugador: skin de Max, spawn, vida, rubíes, XP, inventario */
+serverPacket(function (w) { w.ubyte(C.OP.SET_PLAYER_ENTITY).ushort(10); });
+serverPacket(function (w) { w.ubyte(C.OP.SET_SPAWN).coord(30).coord(85); });
+serverPacket(function (w) { w.ubyte(C.OP.SET_HEALTH).byte(90); });
+serverPacket(function (w) { w.ubyte(C.OP.SET_RUBIES).ushort(40); });
+serverPacket(function (w) { w.ubyte(C.OP.SET_XP).ushort(6).ubyte(50); });
+serverPacket(function (w) {
+    w.ubyte(C.OP.SET_INVENTORY);
+    var items = [100, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], i;
+    for (i = 0; i < 25; i++) { w.ushort(items[i]); }
+});
+serverPacket(function (w) { w.ubyte(C.OP.SET_ITEM_HAND).ubyte(0); });
+serverPacket(function (w) { w.ubyte(C.OP.SET_SPEED).ushort(20); });
+serverPacket(function (w) { w.ubyte(C.OP.SET_GRAVITY).boolean(true); });
+
+/* 6) Entidades NPC de prueba (incluye una cerca del borde para ver el wrap) */
+serverPacket(function (w) {
+    w.ubyte(C.OP.SPAWN_ENTITY).ushort(10).ushort(5).coord(34).coord(89).string('Creador');
+});
+serverPacket(function (w) {
+    w.ubyte(C.OP.SPAWN_ENTITY).ushort(10).ushort(6).coord(58).coord(89).string('Vecino'); /* junto al borde */
+});
+
+/* 7) Chat de bienvenida */
+serverPacket(function (w) { w.ubyte(C.OP.CHAT).string('Max: ¡Bienvenido a CreadorCraft 2D!'); });
+serverPacket(function (w) { w.ubyte(C.OP.CHAT).string('Servidor: Demo local del motor RetroDual2D (ES3).'); });
+
+/* ------- Conectar eventos del motor a "la red" (demo: log) ------- */
+engine.on('selfMove', function (x, y) {
+    /* Aquí iría: ws.send(engine.encodeMove(0, x, y).toArrayBuffer()) */
+});
+engine.on('interact', function (ev) {
+    if (ev.allowed) {
+        engine.addChatMessage('[interact] click=' + ev.clickType +
+            (ev.targetType === 'entity' ? (' entidad=' + ev.entityWorldId) : (' bloque=(' + ev.x + ',' + ev.y + ')')));
+    } else {
+        engine.addChatMessage('[interact] bloqueado (' +
+            (ev.occluded ? 'sin línea de visión' : 'fuera de rango') + ')');
+    }
+});
+engine.on('chatSend', function (text) {
+    engine.addChatMessage('Max: ' + text);
+});
+engine.on('requestSetItemHand', function (idx) {
+    engine.addChatMessage('[red] SetItemHand -> índice ' + idx);
+});
+engine.on('uiResponseReady', function (writer) {
+    /* bytes listos para enviar al servidor por WebSocket */
+});
+
+/* ------- Botones de la barra superior ------- */
+document.getElementById('btn-inv').onclick = function () { engine.toggleInventory(); };
+document.getElementById('btn-pause').onclick = function () { engine.togglePause(); };
+document.getElementById('btn-ui').onclick = function () {
+    engine.showUI({
+        type: C.UI_TYPE.MODAL,
+        data: { title: 'Comprar', content: '¿Seguro que quieres comprar 1 espada por 5 rubíes?', negative: 'No', positive: 'Sí' }
+    }, function (resp) {
+        engine.addChatMessage('[UI] Respuesta modal: ' + (resp.positive ? 'Sí' : 'No'));
+    });
+};
+
+/* ------- Iniciar ------- */
+engine.start();
+</script>
+</body>
+</html>

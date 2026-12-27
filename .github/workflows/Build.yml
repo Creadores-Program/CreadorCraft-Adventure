@@ -1,0 +1,55 @@
+# Build.yml — CI de RetroDual2D Engine (RetroDualJS/)
+# Job buildengine: compila el motor, valida sintaxis ES3,
+# ejecuta la suite de tests y sube los JS de dist/ como artefactos.
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'RetroDualJS/**'
+      - '.github/workflows/Build.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'RetroDualJS/**'
+      - '.github/workflows/Build.yml'
+  workflow_dispatch:
+
+jobs:
+  buildengine:
+    name: Build RetroDual2D Engine
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: RetroDualJS/package.json
+
+      - name: Install build dependencies
+        run: npm install --no-audit --no-fund
+        working-directory: RetroDualJS
+
+      - name: Build engine (concat + ES3 check + minify)
+        run: bash build/build.sh
+        working-directory: RetroDualJS
+
+      - name: Run test suite
+        run: node tests/run-tests.js
+        working-directory: RetroDualJS
+
+      - name: Upload dist JS (retrodual2d.js + retrodual2d.min.js)
+        uses: actions/upload-artifact@v4
+        with:
+          name: retrodual2d-dist
+          path: |
+            RetroDualJS/dist/retrodual2d.js
+            RetroDualJS/dist/retrodual2d.min.js
+          if-no-files-found: error
+          retention-days: 90

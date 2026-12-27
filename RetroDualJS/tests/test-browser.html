@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RetroDual2D — Tests en navegador</title>
+<style>
+    body { font-family: monospace; background: #111; color: #cfcfcf; margin: 12px; }
+    #rd2d-test-output {
+        white-space: pre; background: #000; color: #9f9;
+        padding: 12px; border: 1px solid #444; font-size: 12px;
+        max-height: 80vh; overflow: auto;
+    }
+    #rd2d-stage { width: 800px; height: 500px; border: 1px solid #444; position: relative; }
+    h1 { font-size: 16px; }
+</style>
+</head>
+<body>
+<h1>RetroDual2D Engine — Suite de Tests (navegador)</h1>
+<div id="rd2d-stage"></div>
+<pre id="rd2d-test-output"></pre>
+<script>
+/* Marco mínimo: expone assert/print como en Node (ver tests/assert.js) */
+var RD2DTestFramework = (function () {
+    function print(s) {
+        var pre = document.getElementById('rd2d-test-output');
+        pre.appendChild(document.createTextNode(s + '\n'));
+    }
+    /* Micro-framework de aserciones idéntico al de Node (tests/assert.js) */
+    function Assert() { this.runCount = 0; this.passCount = 0; this.failCount = 0; this.errors = []; this.currentTest = ''; }
+    Assert.prototype._fail = function (msg, expected, actual) {
+        this.failCount++;
+        var line = 'FALLO en "' + this.currentTest + '": ' + msg +
+            (expected !== undefined ? ' | esperado: ' + JSON.stringify(expected) : '') +
+            (actual !== undefined ? ' | obtenido: ' + JSON.stringify(actual) : '');
+        this.errors.push(line);
+        print('   [X] ' + line);
+    };
+    Assert.prototype._pass = function () { this.passCount++; };
+    Assert.prototype.assertTrue = function (c, m) { this.runCount++; if (c === true) { this._pass(); } else { this._fail(m || 'se esperaba true', true, c); } };
+    Assert.prototype.assertFalse = function (c, m) { this.runCount++; if (c === false) { this._pass(); } else { this._fail(m || 'se esperaba false', false, c); } };
+    Assert.prototype.assertEqual = function (e, a, m) { this.runCount++; if (e === a) { this._pass(); } else { this._fail(m || 'valores distintos', e, a); } };
+    Assert.prototype.assertEqualsDelta = function (e, a, d, m) { this.runCount++; if (typeof e === 'number' && typeof a === 'number' && Math.abs(e - a) <= d) { this._pass(); } else { this._fail(m || 'fuera de tolerancia', e, a); } };
+    Assert.prototype.assertNull = function (v, m) { this.runCount++; if (v === null || typeof v === 'undefined') { this._pass(); } else { this._fail(m || 'se esperaba null', null, v); } };
+    Assert.prototype.assertNotNull = function (v, m) { this.runCount++; if (v !== null && typeof v !== 'undefined') { this._pass(); } else { this._fail(m || 'se esperaba un valor no nulo', 'non-null', v); } };
+    Assert.prototype.assertSame = Assert.prototype.assertEqual;
+    Assert.prototype.assertArrayEquals = function (e, a, m) {
+        this.runCount++;
+        var ok = e.length === a.length, i;
+        if (ok) { for (i = 0; i < e.length; i++) { if (e[i] !== a[i]) { ok = false; break; } } }
+        if (ok) { this._pass(); } else { this._fail(m || 'arrays distintos', e, a); }
+    };
+    Assert.prototype.fail = function (m) { this.runCount++; this._fail(m || 'fail()'); };
+    Assert.prototype.beginTest = function (n) { this.currentTest = n; print('-> ' + n); };
+    Assert.prototype.summary = function () {
+        print('');
+        print('====================================================');
+        print(' RESULTADO: ' + this.passCount + '/' + this.runCount + ' aserciones OK, ' + this.failCount + ' fallos');
+        var i, ok = this.errors.length === 0;
+        if (!ok) {
+            print('----------------------------------------------------');
+            for (i = 0; i < this.errors.length; i++) { print(' ' + this.errors[i]); }
+        }
+        print(ok ? ' TODOS LOS TESTS PASARON' : ' HAY FALLOS');
+        print('====================================================');
+        return ok;
+    };
+    return { assert: new Assert(), print: print };
+})();
+</script>
+<script src="../dist/retrodual2d.js"></script>
+<script src="../tests/run-tests.js"></script>
+</body>
+</html>
