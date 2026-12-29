@@ -55,6 +55,8 @@
         } else if (this.splashDone) {
             CCAW.audio.startMenuMusic();
         }
+        /* Recentrar/ajustar al tamaño de ventana de la pantalla mostrada. */
+        this._fixCentering();
     };
 
     /** Botón medieval con clic de UI incorporado. */
@@ -145,6 +147,100 @@
         this._animTimers = [];
     };
 
+    /* ================= Ajuste responsivo (2009-safe) ================= */
+
+    /** Tamaño de la ventana de forma segura en navegadores viejos. */
+    CCAUI.prototype._viewportSize = function () {
+        var d = window.document, w, h;
+        if (typeof window.innerWidth === 'number' && window.innerWidth > 0) {
+            w = window.innerWidth;
+            h = window.innerHeight;
+        } else if (d.documentElement && d.documentElement.clientWidth > 0) {
+            w = d.documentElement.clientWidth;
+            h = d.documentElement.clientHeight;
+        } else if (d.body && d.body.clientWidth > 0) {
+            w = d.body.clientWidth;
+            h = d.body.clientHeight;
+        } else {
+            w = 800;
+            h = 480;
+        }
+        return { w: w, h: h };
+    };
+
+    /** Escala una imagen a caber en maxW x maxH conservando el aspecto. */
+    CCAUI.prototype._fitImg = function (img, maxW, maxH, natW, natH) {
+        var nw = img.naturalWidth || natW || 800;
+        var nh = img.naturalHeight || natH || 600;
+        var w = maxW, h = Math.round(w * nh / nw);
+        if (h > maxH) {
+            h = maxH;
+            w = Math.round(h * nw / nh);
+        }
+        img.style.width = Math.round(w) + 'px';
+        img.style.height = Math.round(h) + 'px';
+    };
+
+    /** Dimensiona el logo y el texto del splash para que NUNCA se corten. */
+    CCAUI.prototype._layoutSplash = function () {
+        var splash = $('screen-splash');
+        if (!splash) { return; }
+        var vp = this._viewportSize();
+        var logo = splash.getElementsByTagName('img')[0];
+        if (logo) {
+            this._fitImg(logo, Math.round(vp.w * 0.92), Math.round(vp.h * 0.52), 1400, 1048);
+        }
+        var ent = $('entertainment');
+        if (ent) {
+            this._entSize = Math.max(22, Math.min(44, Math.round(vp.w / 14)));
+            ent.style.fontSize = this._entSize + 'px';
+        }
+    };
+
+    /** Dimensiona los títulos del juego para que quepan en pantalla. */
+    CCAUI.prototype._sizeTitles = function () {
+        var vp = this._viewportSize();
+        var imgs = [], i;
+        if (window.document.getElementsByClassName) {
+            imgs = window.document.getElementsByClassName('title-img');
+        }
+        for (i = 0; i < imgs.length; i++) {
+            this._fitImg(imgs[i], Math.round(vp.w * 0.7), Math.round(vp.h * 0.32), 1042, 415);
+        }
+    };
+
+    /** Centrado vertical seguro: si el contenido no cabe en la ventana,
+     *  alinea arriba para que el scroll llegue a TODO el contenido
+     *  (bug clásico de table-cell con vertical-align: middle: se corta
+     *  por arriba y no se puede hacer scroll hasta allí). */
+    CCAUI.prototype._fixCentering = function () {
+        var vp = this._viewportSize();
+        var lists = [], i, j;
+        if (window.document.getElementsByClassName) {
+            lists.push(window.document.getElementsByClassName('center-col-cell'));
+            lists.push(window.document.getElementsByClassName('splash-inner'));
+        }
+        for (i = 0; i < lists.length; i++) {
+            for (j = 0; j < lists[i].length; j++) {
+                var cell = lists[i][j];
+                var ch = 0, kids = cell.childNodes;
+                for (var k = 0; k < kids.length; k++) {
+                    if (kids[k].nodeType === 1) { ch += kids[k].offsetHeight; }
+                }
+                /* margen inferior del título + padding de la celda. */
+                ch += 44;
+                cell.style.verticalAlign = (ch > vp.h) ? 'top' : 'middle';
+            }
+        }
+    };
+
+    /** Reajusta todo lo dependiente del tamaño de la ventana. */
+    CCAUI.prototype._relayout = function () {
+        this._layoutSplash();
+        this._sizeTitles();
+        this._fixCentering();
+    };
+
     /* ================= Splash ================= */
 
     CCAUI.prototype.playSplash = function () {
@@ -156,7 +252,16 @@
         var wrap = splash ? splash.getElementsByTagName('div') : [];
         if (wrap.length > 0) { inner = wrap[0]; }
 
-        if (!splash) { this._afterSplash(); return; }
+        if (!splash) {
+            /* Sin elemento de splash: ir directo al arranque. */
+            this.splashDone = true;
+            this.show('screen-boot');
+            this.runBoot();
+            return;
+        }
+
+        /* Dimensionar logo y texto según la ventana ANTES de animar. */
+        this._layoutSplash();
 
         /* Estado inicial: logo invisible. */
         this._setOpacity(splash, 1);
@@ -186,7 +291,8 @@
                     });
                 } else {
                     /* Navegador de 2009 sin flip 3D: entrada por opacidad y tamaño. */
-                    t.animate(ent, { opacity: [0, 1], fontSize: [30, 40] }, 850, function () {
+                    var entSize = t._entSize || 40;
+                    t.animate(ent, { opacity: [0, 1], fontSize: [entSize - 10, entSize] }, 850, function () {
                         t.animate(ent, { letterSpacing: [4, 12] }, 620, function () {
                             t._holdSplash();
                         });
@@ -887,6 +993,15 @@
         /* Utilidades globales */
         this._initOrientation();
         this._initFullscreen();
+
+        /* Reajuste responsivo: al girar/redimensionar la ventana. */
+        on(window, 'resize', function () { self._relayout(); });
+        on(window, 'orientationchange', function () {
+            /* Los navegadores tardan un instante en reportar el nuevo
+             * tamaño tras girar el dispositivo. */
+            window.setTimeout(function () { self._relayout(); }, 250);
+        });
+        this._relayout();
     };
 
     CCAW.ui = new CCAUI();
