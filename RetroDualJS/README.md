@@ -1,14 +1,14 @@
 # RetroDual2D Engine
 
 **Motor gráfico y de simulación 2D para CreadorCraft** (personaje principal: **Max**),
-desarrollado para **Creadores Program Entertainment** — <https://github.com/Creadores-Program>.
+desarrollado para **Creadores Program** — <https://github.com/Creadores-Program>.
 
 Versión **Web en JavaScript**, estrictamente compatible con **ECMAScript 3 (ECMA-262, 3.ª edición)**
 para funcionar en navegadores y WebViews antiguos desde **2009** (Android 2.x WebView, Symbian, etc.).
 
 - Un solo archivo listo para producción: `dist/retrodual2d.min.js` (incluye todo el motor).
 - Código fuente modular en `src/` (16 módulos ES3 puros).
-- Suite de tests automatizados con aserciones estilo JUnit: `tests/run-tests.js` (245 aserciones).
+- Suite de tests automatizados con aserciones estilo JUnit: `tests/run-tests.js` (312 aserciones).
 - Demo ejecutable sin servidor: `demo/demo.html`.
 
 ```html
@@ -27,7 +27,7 @@ para funcionar en navegadores y WebViews antiguos desde **2009** (Android 2.x We
 2. [Arquitectura del motor](#2-arquitectura-del-motor)
 3. [API pública completa](#3-api-pública-completa)
 4. [Integración con la capa de red](#4-integración-con-la-capa-de-red)
-5. [Guía del atlas de entidades 64×64 y coordenadas de las manos](#5-guía-del-atlas-de-entidades-64×64-y-coordenadas-de-las-manos)
+5. [Guía del atlas de entidades 64×64, manos y sistema de animación](#5-guía-del-atlas-de-entidades-64×64-manos-y-sistema-de-animación)
 6. [Compatibilidad ES3 y degradación elegante](#6-compatibilidad-es3-y-degradación-elegante)
 7. [Sistemas internos](#7-sistemas-internos)
 8. [Suite de tests](#8-suite-de-tests)
@@ -147,14 +147,14 @@ si aún no se conoce) y lo reemplaza por la textura real al completarse la desca
 | `setItemHand(idx)` / `selectHandItem(idx)` | `SetItemHand 0x16` | Índice del ítem en mano (0–24). `selectHandItem` además emite `requestSetItemHand` para la red. |
 | `setSpeed(v)` | `SetSpeed 0x19` | Velocidad en bloques/tick (por defecto `0.20`). |
 | `setGravity(on)` | `SetGravity 0x1B` | Predicción de gravedad (`false` = vuelo). |
-| `moveSelf(x, y)` | `Move 0x1E` | Teletransporte/posición autoritativa del jugador (ID mundial 0). |
+| `moveSelf(x, y)` | `Move 0x1E` | Teletransporte/posición autoritativa del jugador (ID mundial 0). Repone la animación (sin caminar). |
 
 ### 3.5 Entidades y jugadores remotos
 
 | Método | DataPacket | Descripción |
 | --- | --- | --- |
 | `spawnEntity(assetId, worldId, x, y, name)` | `SpawnEntity 0x0F` | Añade una entidad (posiciones escaladas ×100 se leen con el lector del protocolo). |
-| `moveEntity(worldId, x, y)` | `Move 0x1E` | Mueve una entidad por ID mundial. |
+| `moveEntity(worldId, x, y)` | `Move 0x1E` | Mueve una entidad por ID mundial con **animación automática**: caminar si el desplazamiento es corto, salto si sube más de 0.5 bloques sobre su línea base de suelo, y teleport (sin animación) si el destino está muy lejos. |
 | `removeEntity(worldId)` | `RemoveEntity 0x14` | Elimina una entidad por ID mundial. |
 
 ### 3.6 Ambiente
@@ -277,31 +277,90 @@ engine.start();
 
 ---
 
-## 5. Guía del atlas de entidades 64×64 y coordenadas de las manos
+## 5. Guía del atlas de entidades 64×64, manos y sistema de animación
 
 Las **entidades y jugadores** (incluido Max) usan un formato distinto al resto de
 los assets: un atlas de **64×64 px** dividido en **4 cuadrantes de 32×32 px**.
 
-```
- (0,0)─────────────32────────────(64,0)
-   │  Q1 REPOSO      │  Q2 USO      │
-   │  mano (23,20)   │  mano (26,14)│
-   │─────────────────┼──────────────│
-   │  Q3 SALTO       │  Q4 SALTO+USO│
-   │  mano (22,18)   │  mano (25,15)│
- (0,64)───────────────────────────(64,64)
-```
+### 5.1 Cuadrantes del atlas
 
-### Coordenadas aproximadas de la mano dentro de cada cuadrante (32×32 px)
+```
+       0          32          64
+     0 ┌───────────┬───────────┐
+       │ Q1 NORMAL │ Q2 CAMINAR│
+       │ mano      │ mano      │
+       │ (23,20)   │ (25,20)   │
+    32 ├───────────┼───────────┤
+       │ Q3 SALTO  │ Q4 SALTO  │
+       │           │ CAMINANDO │
+       │ mano      │ mano      │
+       │ (22,18)   │ (24,18)   │
+    64 └───────────┴───────────┘
+```
 
 | Cuadrante | Posición | Estado | Mano `(x, y)` | Descripción de la pose |
 | --- | --- | --- | --- | --- |
-| **Q1** | arriba izquierda `(0, 0)` | Personaje normal/reposo | **(23, 20)** | Mano relajada a la altura de la cadera, ligeramente al frente; sostiene el ítem del hotbar **sin usarlo** (apunta hacia abajo/atrás). |
-| **Q2** | arriba derecha `(32, 0)` | Uso del ítem (`interact`) | **(26, 14)** | Mano **alzada desde el pecho hacia el frente**: el brazo se levanta unos 6 px por encima de la posición de reposo y avanza 3 px hacia adelante. |
-| **Q3** | abajo izquierda `(0, 32)` | Salto estilo Mario | **(22, 18)** | En el aire, la mano retrocede 1 px y sube 2 px respecto a Q1 (pose de equilibrio); ítem sin usar. |
-| **Q4** | abajo derecha `(32, 32)` | Salto usando el ítem | **(25, 15)** | Mano **frente al pecho, un poco hacia arriba**: adelantada 3 px y elevada 3 px respecto a Q3. |
+| **Q1** | arriba izquierda `(0, 0)` | Normal / reposo | **(23, 20)** | Personaje de pie, mano relajada a la altura de la cadera. En reposo el motor añade la animación de **respiración** (ver 5.3). |
+| **Q2** | arriba derecha `(32, 0)` | **Caminar** | **(25, 20)** | Piernas en zancada; la mano va **poco más adelante** que en Q1 (+2 px) para simular que mueve la mano. |
+| **Q3** | abajo izquierda `(0, 32)` | Salto (estilo Mario) | **(22, 18)** | En el aire sin avance horizontal: piernas recogidas, mano levemente atrás (equilibrio). |
+| **Q4** | abajo derecha `(32, 32)` | Salto caminando | **(24, 18)** | Zancada recogida en el aire: pierna delantera adelantada y trasera retrasada; mano adelantada 2 px respecto a Q3. |
 
-### Espejo al mirar al lado contrario
+### 5.2 Selección de cuadrante (`Entity.quad(now)`)
+
+El motor elige el cuadrante según el **estado de movimiento** de la entidad:
+
+| Situación | Cuadrante(s) usados |
+| --- | --- |
+| Quieto en el suelo | **Q1** + respiración |
+| Caminando en el suelo | Ciclo **Q2 ↔ Q1** a 8 fps (2 frames) |
+| Interactuando en el suelo | Ciclo **Q2 ↔ Q1** + ítem **rotando** |
+| En el aire sin avanzar | **Q3** |
+| En el aire avanzando | **Q4** |
+| Interactuando en el aire | **Q3/Q4** (según avance) + ítem **rotando** |
+
+- Jugador local: el estado sale de la física y del input (`A`/`D` = avanzar,
+  `W` = saltar). En vuelo (sin gravedad) se usan las poses de suelo.
+- Entidades remotas: el estado se **infiere automáticamente** de cada
+  `MoveDatapacket` (ver 5.4).
+
+### 5.3 Animaciones del propio sprite
+
+| Animación | Comportamiento | Constantes (`RD2D.config.ENGINE`) |
+| --- | --- | --- |
+| **Caminar** | Alterna Q2 (paso) y Q1 (normal) cada 125 ms; la mano —y el ítem con ella— se adelanta 2 px en el frame de paso, simulando el balanceo del brazo. | `WALK_FRAME_MS: 125` |
+| **Respiración** | Solo en reposo: el sprite **baja muy poco** (0..2 px) y vuelve a su posición normal, en un ciclo suave de 2.4 s. No se aplica al caminar, saltar o interactuar. | `BREATHE_PERIOD_MS: 2400`, `BREATHE_AMPLITUDE_PX: 2` |
+| **Ítem rotando** | Mientras dura la interacción (`playUse`, ~350 ms) el ítem de la mano **gira** alrededor de la mano a 1 vuelta/s; el giro se espeja al mirar a la izquierda. El cuerpo usa la pose "como si caminara". | `ITEM_ROT_SPEED: 2π rad/s` |
+
+Métodos relacionados (todos deterministas con el parámetro `now`, útil para tests):
+
+```js
+entity.quad(now);            /* 0..3: cuadrante activo en ese instante */
+entity.breatheOffset(now);    /* 0..-2 px: bajada de respiración (solo reposo) */
+entity.itemAngle(now);        /* radianes de rotación del ítem (0 si no usa) */
+entity.playUse(now, ms);      /* activa la animación de uso */
+```
+
+### 5.4 Auto-animación de entidades remotas (MoveDatapacket)
+
+Con cada `moveEntity(worldId, x, y)` el motor calcula la animación automáticamente
+(`Entity.autoAnim`), sin que el servidor envíe nada extra:
+
+| Movimiento recibido | Animación resultante |
+| --- | --- |
+| Desplazamiento corto (≤ 16 bloques) | **Camina** en la dirección del movimiento; la mirada usa el **camino más corto con wrap** (correcto al cruzar el borde del mundo). |
+| Sube **más de 0.5 bloques** sobre su línea base de suelo | Sprite de **salto** (Q3, o Q4 si además avanza). Subir 0.5 o menos no se considera salto. |
+| Desplazamiento a una **parte del mundo muy lejos** (> 16 bloques) | **Teleport**: sin animación de caminar ni saltar, snap directo al destino y nueva línea base de suelo (respiración en reposo). |
+
+Casos especiales que el motor resuelve solo:
+
+- **Dejan de llegar Moves** → a los 300 ms la entidad deja de caminar
+  (`MOVE_TIMEOUT_MS`).
+- **Queda "en el aire" sin cambiar de Y** durante 450 ms (`AIR_STABLE_MS`) →
+  aterrizó en un nivel superior: la línea base de suelo se re-basa a su Y actual.
+- **Cae por debajo de la línea base** → sigue considerándose en suelo y la línea
+  base baja con ella (volver a subir > 0.5 bloques reactiva el salto).
+
+### 5.5 Espejo al mirar al lado contrario
 
 Por defecto los cuadrantes se dibujan mirando a la **derecha**. Al mirar a la
 **izquierda** el cuadrante se espeja horizontalmente:
@@ -313,14 +372,14 @@ x' = 32 − x − w_mano        (la coordenada y se conserva)
 - El motor lo implementa con `ctx.translate(x + tamaño); ctx.scale(-1, 1)`.
 - El ítem en mano se ancla a la coordenada de mano del cuadrante activo y se
   espeja con la misma transformación, de modo que la espada/poción siempre
-  "sale" de la mano correcta.
+  "sale" de la mano correcta. Al rotar (interacción) el giro también se espeja.
 - Las constantes están expuestas en `RD2D.HAND_POINTS`
-  (`REST`, `USE`, `JREST`, `JUSE`) y los cuadrantes se eligen con
-  `Entity.quad()`: `0` reposo, `1` uso, `2` salto, `3` salto+uso.
+  (`REST`, `WALK`, `JUMP`, `JUMP_WALK`) y los cuadrantes se eligen con
+  `Entity.quad()`: `0` normal, `1` caminar, `2` salto, `3` salto caminando.
 
 **Recomendación para los artistas**: dibujar el cuerpo centrado en `x ∈ [10, 22]`
-con la cabeza en `y ∈ [4, 14]`, dejar libre la franja derecha del cuadrante
-(`x > 28`) para el ítem en mano en Q2/Q4, y exportar sin relleno en las zonas
+con la cabeza en `y ∈ [4, 14]`, dibujar en **Q2 la zancada con la mano adelantada
+2 px** respecto a Q1, y exportar sin relleno en las zonas
 transparentes (el motor recorta la caja de colisión según los píxeles visibles).
 
 ---
@@ -436,9 +495,9 @@ node tests/run-tests.js
 ```
 
 Salida estilo JUnit: cada test imprime `-> Nombre` y las aserciones fallidas
-muestran `esperado`/`obtenido`. Al final: `RESULTADO: 245/245 aserciones OK, 0 fallos — TODOS LOS TESTS PASARON`.
+muestran `esperado`/`obtenido`. Al final: `RESULTADO: 312/312 aserciones OK, 0 fallos — TODOS LOS TESTS PASARON`.
 
-Cobertura (13 grupos, 245 aserciones):
+Cobertura (14 grupos, 312 aserciones):
 
 1. **Wrap-around del mundo en X y límites en Y** — índice del protocolo, wrap atrás/adelante, límites Y.
 2. **Caché de texturas** — color primario, pintado con color primario antes de cargar, radio ±1 pantalla, reutilización dentro del TTL, expiración a los 60 s.
@@ -448,11 +507,12 @@ Cobertura (13 grupos, 245 aserciones):
 6. **HUD e inventario** — corazones/inmortalidad, rubíes dinámicos, 25 slots, cambio de ítem en mano con evento de red, SetItemByIndex, chat, pausa.
 7. **Protocolo binario** — Big-Endian, UTF-8 multibyte, encode de Login/Ping/Done/Chat/Move/Interact/SetItemHand/SetPause, parse de los 25+ DataPackets del servidor.
 8. **Física y cámara** — gravedad, salto Mario, movimiento continuo con wrap, vuelo, cámara sin saltos y con clamp Y.
-9. **Atlas de entidades** — selección de cuadrantes, animación de uso, coordenadas de mano.
-10. **UI del protocolo** — ModalUI con respuesta serializada a bytes, parse de UIDatapacket.
-11. **Polyfills ES3** — rAF, Date.now, `util.mod` con negativos.
-12. **Render** — frame completo (cielo, sol, nubes, lluvia, bloques con textura y con color primario).
-13. **Bucle integrado** — ticks, aterrizaje, avance del tiempo, emisión de selfMove.
+9. **Atlas de entidades** — cuadrantes normal/caminar/salto/salto-caminar, ciclo de caminar de 2 frames, coordenadas de mano (mano de caminar +2 px adelante).
+10. **Animación** — respiración (0..2 px, solo reposo), ítem rotando (2π rad/s), auto-animación de entidades remotas (caminar, mirada con wrap en el borde, salto > 0.5 bloques, teleport lejano sin animación, re-basado al aterrizar más arriba), `moveSelf` sin animación.
+11. **UI del protocolo** — ModalUI con respuesta serializada a bytes, parse de UIDatapacket.
+12. **Polyfills ES3** — rAF, Date.now, `util.mod` con negativos, experimental-2d, prefijos vendor (transform/smoothing), addEvent con fallback `on+type`, AudioContext prefijado.
+13. **Render** — frame completo (cielo, sol, nubes, lluvia, bloques con textura y con color primario).
+14. **Bucle integrado** — ticks, aterrizaje, avance del tiempo, emisión de selfMove.
 
 En navegador: abrir `tests/test-browser.html` (usa la misma suite y canvas real).
 
@@ -467,7 +527,7 @@ retrodual2d/
 │   ├── 00-polyfills.js       Compatibilidad ES3 (rAF, Date.now, eventos)
 │   ├── 01-utils.js           Wrap-X, AABB, clamp, escape, detección táctil
 │   ├── 02-binary.js          BinaryReader/Writer Big-Endian + UTF-8 ES3
-│   ├── 03-config.js          OpCodes, AssetType, plataformas, clima, URLs
+│   ├── 03-config.js          OpCodes, AssetType, plataformas, clima, animación
 │   ├── 03-types.js           Point, Size, Rect, Color, AssetDef
 │   ├── 04-eventemitter.js    EventEmitter por prototipos
 │   ├── 05-textures.js        Color primario + caché ±1 pantalla con TTL 60 s
@@ -476,26 +536,27 @@ retrodual2d/
 │   ├── 08-collision.js       Colisiones RGBA (entidades + fila superior bloques)
 │   ├── 09-physics.js         Gravedad, salto Mario, vuelo
 │   ├── 10-camera.js          Cámara continua con wrap-X y clamp Y
-│   ├── 11-entities.js        Entity/Player, atlas 64×64, HAND_POINTS
+│   ├── 11-entities.js        Entity/Player: atlas 64×64, ciclo caminar,
+│   │                         respiración, ítem rotando, auto-animación (tp)
 │   ├── 12-input.js           Teclado + touch + mouse + gamepad
 │   ├── 13-renderer.js        Canvas 2D, triple render wrap-X, clima, cielo
 │   ├── 14-hud.js             HUD DOM: vida, rubíes, hotbar 1 slot, inventario 25
 │   ├── 15-interact.js        Rango 4 bloques + raycast de oclusión
 │   ├── 16-uiframe.js         ModalUI / SimpleUI / CustomUI del protocolo
 │   └── 17-engine.js          Núcleo + API pública + parse/encode de paquetes
-├── dist/
-│   ├── retrodual2d.js        Fuente concatenado (legible, para depurar)
-│   └── retrodual2d.min.js    Archivo único minificado para producción (ES3)
+├── dist/                   GENERADO por el build (no se versiona; el CI lo
+│   ├── retrodual2d.js        sube como artefacto) — fuente concatenado
+│   └── retrodual2d.min.js    archivo único minificado para producción (ES3)
 ├── build/
 │   ├── build.sh              Concatena + valida ES3 (acorn) + minifica
 │   └── check-es3.js          Validador de sintaxis ES3 (tokens + parse)
 ├── tests/
 │   ├── assert.js             Aserciones estilo JUnit (assertEqual, assertTrue…)
 │   ├── dom-stub.js           DOM/canvas/Image stub para Node
-│   ├── run-tests.js          Suite completa (245 aserciones, 13 grupos)
+│   ├── run-tests.js          Suite completa (312 aserciones, 14 grupos)
 │   └── test-browser.html     La misma suite corriendo en navegador real
 ├── demo/
-│   └── demo.html             Demo jugable sin servidor (texturas procedurales)
+│   └── demo.html             Demo jugable sin servidor (NPCs con auto-animación)
 ├── README.md
 └── LICENSE
 ```
@@ -513,5 +574,5 @@ retrodual2d/
 
 ---
 
-© 2026 **Creadores Program Entertainment** — <https://github.com/Creadores-Program>
+© 2026 **Creadores Program** — <https://github.com/Creadores-Program>
 Motor **RetroDual2D** para **CreadorCraft**. Licencia MIT (ver `LICENSE`).

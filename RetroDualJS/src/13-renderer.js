@@ -149,10 +149,11 @@
     /* ---------- Entidades ---------- */
     Renderer.prototype.drawEntities = function () {
         var eng = this.engine, wld = eng.world, ctx = this.ctx;
+        var now = eng._now || Date.now();
         var bp = this.blockPx;
         var cam = eng.camera;
         var eq = C.ENGINE.ENTITY_QUAD_PX;
-        var ents = eng.entities, i, e, tex, quad, sx, sy, size, copy, drawX;
+        var ents = eng.entities, i, e, tex, quad, sx, sy, syBase, size, copy, drawX, yOff;
         var list = [];
         /* Jugador local primero en la lista */
         list.push(eng.player);
@@ -166,11 +167,14 @@
                 if (tex) { eng.textures.request(C.ASSET_TYPE.ENTITY, e.assetId); }
                 continue;
             }
-            quad = e.quad();
+            quad = e.quad(now);
             size = bp * 2; /* cuadrante 32px = 2 bloques */
+            /* Respiración en reposo: baja muy poco y vuelve (px del cuadrante) */
+            yOff = e.breatheOffset(now) * (size / eq);
             var camX2 = U.mod(cam.x, wld.maxX);
             sx = (e.x - camX2) * bp;
-            sy = (e.y - cam.y) * bp;
+            syBase = (e.y - cam.y) * bp;
+            sy = syBase + yOff;
             for (copy = -1; copy <= 1; copy++) {
                 drawX = sx + copy * wld.maxX * bp;
                 if (drawX > this.canvas.width || drawX + size < 0) { continue; }
@@ -187,28 +191,29 @@
                     ctx.drawImage(tex.img, qx, qy, eq, eq, 0, 0, size, size);
                     ctx.restore();
                 }
-                /* Ítem en mano dibujado en la coordenada de mano */
-                this.drawHandItem(e, tex, quad, drawX, sy, size);
-                /* Nombre de la entidad */
+                /* Ítem en mano dibujado en la coordenada de mano del frame */
+                this.drawHandItem(e, tex, quad, drawX, sy, size, now);
+                /* Nombre de la entidad (sin offset de respiración) */
                 if (e.name && e.name.length > 0) {
                     ctx.fillStyle = '#FFFFFF';
                     ctx.font = '10px sans-serif';
                     ctx.textAlign = 'center';
-                    ctx.fillText(e.name, drawX + size / 2, sy - 4);
+                    ctx.fillText(e.name, drawX + size / 2, syBase - 4);
                     ctx.textAlign = 'left';
                 }
             }
         }
     };
 
-    /* Dibuja el ítem de la hotbar en la mano del cuadrante activo */
-    Renderer.prototype.drawHandItem = function (e, tex, quad, drawX, sy, size) {
+    /* Dibuja el ítem de la hotbar en la mano del cuadrante activo.
+     * Mientras se interactúa, el ítem ROTA alrededor de la mano. */
+    Renderer.prototype.drawHandItem = function (e, tex, quad, drawX, sy, size, now) {
         var eng = this.engine;
         var itemId = (e === eng.player) ? eng.player.itemInHand() : 0;
         if (!itemId) { return; }
         var handPt = quad === 0 ? RD2D.HAND_POINTS.REST :
-                     quad === 1 ? RD2D.HAND_POINTS.USE :
-                     quad === 2 ? RD2D.HAND_POINTS.JREST : RD2D.HAND_POINTS.JUSE;
+                     quad === 1 ? RD2D.HAND_POINTS.WALK :
+                     quad === 2 ? RD2D.HAND_POINTS.JUMP : RD2D.HAND_POINTS.JUMP_WALK;
         var hx = handPt.x / 32, hy = handPt.y / 32;
         if (e.facing === -1) { hx = 1 - hx; }
         var itex = eng.textures.get(C.ASSET_TYPE.ITEM + ':' + itemId);
@@ -217,7 +222,18 @@
             return;
         }
         var s = size / 2;
-        this.ctx.drawImage(itex.img, drawX + hx * size - s / 2, sy + hy * size - s / 2, s, s);
+        var cx = drawX + hx * size, cy = sy + hy * size;
+        var angle = e.itemAngle(now);
+        if (angle) {
+            /* Ítem rotando durante el uso (espejo del giro al mirar izq.) */
+            this.ctx.save();
+            this.ctx.translate(cx, cy);
+            this.ctx.rotate(e.facing === 1 ? angle : -angle);
+            this.ctx.drawImage(itex.img, -s / 2, -s / 2, s, s);
+            this.ctx.restore();
+        } else {
+            this.ctx.drawImage(itex.img, cx - s / 2, cy - s / 2, s, s);
+        }
     };
 
     /* ---------- Clima ---------- */

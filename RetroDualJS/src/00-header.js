@@ -1,7 +1,7 @@
 /*!
- * RetroDual2D Engine v1.0.0
+ * RetroDual2D Engine v1.1.0
  * Motor 2D para CreadorCraft (Web/JavaScript, ECMAScript 3)
- * (c) 2026 Creadores Program Entertainment
+ * (c) 2026 Creadores Program
  * https://github.com/Creadores-Program
  *
  * Arquitectura:
@@ -17,7 +17,8 @@
  *   08-collision.js    - Colisiones RGBA (bounding box de entidades y fila superior alfa>=200 de bloques)
  *   09-physics.js      - Física del jugador local: gravedad, salto estilo Mario, vuelo
  *   10-camera.js       - Cámara 2D con wrap-X continuo (sin cortes)
-   *   11-entities.js     - Entidades y jugador (atlas 64x64, 4 cuadrantes 32x32)
+ *   11-entities.js     - Entidades y jugador (atlas 64x64: normal/caminar/salto/
+ *                        salto-caminar, respiración, ítem rotando, auto-animación)
  *   12-input.js        - Input multi-dispositivo: teclado, touch, gamepad
  *   13-renderer.js     - Renderer canvas 2D con triple render wrap-X
  *   14-hud.js          - HUD: vida, rubíes, chat, pausa, hotbar 1 slot + inventario 25 slots

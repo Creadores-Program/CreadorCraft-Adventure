@@ -75,25 +75,43 @@ function voidTex(x, y) {
     if ((x + y) % 2 === 0) { return [80, 80, 90, 255]; }
     return [0, 0, 0, 0]; /* hueco: sin colisión */
 }
-/* Atlas de entidad 64x64: Max (4 cuadrantes 32x32) */
+/* Altura del terreno en la columna x (la misma fórmula del Level):
+ * la superficie superior (pasto) está en y = terrainH(x) */
+function terrainH(x) {
+    return 92 + Math.round(Math.sin(x / 5.0) * 3 + Math.sin(x / 2.3) * 1);
+}
+/* Atlas de entidad 64x64: Max (4 cuadrantes 32x32)
+ * Q1 (0,0) normal · Q2 (32,0) caminar · Q3 (0,32) salto · Q4 (32,32) salto caminando */
 function maxTex(x, y) {
     var q = (x < 32 ? 0 : 1) + (y < 32 ? 0 : 2);
     var lx = x % 32, ly = y % 32;
-    /* cuerpo: cabeza 10..22 x 4..14, torso 12..20 x 14..24, piernas 12..20 x 24..30 */
+    /* cabeza 10..22 x 4..14, torso 12..20 x 14..24 */
     var head = lx >= 10 && lx < 22 && ly >= 4 && ly < 14;
     var body = lx >= 12 && lx < 20 && ly >= 14 && ly < 24;
-    var legs = lx >= 12 && lx < 20 && ly >= 24 && ly < 30;
-    /* pose de salto (cuadrantes inferiores): piernas dobladas */
-    if (q >= 2 && legs) {
-        legs = ly >= 22 && ly < 28 && ((lx >= 10 && lx < 15) || (lx >= 17 && lx < 22));
+    /* piernas según pose del cuadrante */
+    var legs = false;
+    if (q === 0) {
+        legs = lx >= 12 && lx < 20 && ly >= 24 && ly < 30;       /* juntos (reposo) */
+    } else if (q === 1) {
+        /* zancada: pierna delantera adelantada y trasera retrasada */
+        legs = (lx >= 17 && lx < 21 && ly >= 24 && ly < 30) ||
+               (lx >= 11 && lx < 15 && ly >= 25 && ly < 30);
+    } else if (q === 2) {
+        /* salto: piernas recogidas */
+        legs = ((lx >= 10 && lx < 15) || (lx >= 17 && lx < 22)) && ly >= 22 && ly < 27;
+        body = lx >= 12 && lx < 20 && ly >= 14 && ly < 22;
+    } else {
+        /* salto caminando: zancada recogida en el aire */
+        legs = (lx >= 18 && lx < 22 && ly >= 22 && ly < 27) ||
+               (lx >= 10 && lx < 14 && ly >= 23 && ly < 27);
         body = lx >= 12 && lx < 20 && ly >= 14 && ly < 22;
     }
     /* brazo/mano según cuadrante (coordenadas documentadas) */
     var hand = false;
-    if (q === 0) { hand = lx >= 22 && lx < 26 && ly >= 18 && ly < 22; }        /* (23,20) reposo */
-    if (q === 1) { hand = lx >= 24 && lx < 28 && ly >= 12 && ly < 16; }        /* (26,14) uso */
-    if (q === 2) { hand = lx >= 20 && lx < 24 && ly >= 16 && ly < 20; }        /* (22,18) salto reposo */
-    if (q === 3) { hand = lx >= 23 && lx < 27 && ly >= 13 && ly < 17; }        /* (25,15) salto uso */
+    if (q === 0) { hand = lx >= 23 && lx < 27 && ly >= 18 && ly < 22; }   /* (23,20) normal */
+    if (q === 1) { hand = lx >= 25 && lx < 29 && ly >= 18 && ly < 22; }   /* (25,20) caminar */
+    if (q === 2) { hand = lx >= 22 && lx < 26 && ly >= 16 && ly < 20; }   /* (22,18) salto */
+    if (q === 3) { hand = lx >= 24 && lx < 28 && ly >= 16 && ly < 20; }   /* (24,18) salto caminar */
     if (head) { return [232, 180, 130, 255]; }        /* piel */
     if (body) { return [40, 90, 200, 255]; }          /* camiseta azul */
     if (legs) { return [60, 50, 120, 255]; }          /* pantalón */
@@ -163,7 +181,7 @@ serverPacket(function (w) {
     var blocks = [], x, y, h;
     for (x = 0; x < maxX; x++) {
         /* altura del terreno con onda (más alta en los bordes para probar wrap) */
-        h = 92 + Math.round(Math.sin(x / 5.0) * 3 + Math.sin(x / 2.3) * 1);
+        h = terrainH(x);
         for (y = 0; y < maxY; y++) {
             if (y >= h + 3) { blocks.push(2); }          /* piedra */
             else if (y >= h) { blocks.push(1); }         /* pasto */
@@ -201,17 +219,51 @@ serverPacket(function (w) { w.ubyte(C.OP.SET_ITEM_HAND).ubyte(0); });
 serverPacket(function (w) { w.ubyte(C.OP.SET_SPEED).ushort(20); });
 serverPacket(function (w) { w.ubyte(C.OP.SET_GRAVITY).boolean(true); });
 
-/* 6) Entidades NPC de prueba (incluye una cerca del borde para ver el wrap) */
+/* 6) Entidades NPC de prueba (sobre el terreno; Vecino junto al borde) */
 serverPacket(function (w) {
-    w.ubyte(C.OP.SPAWN_ENTITY).ushort(10).ushort(5).coord(34).coord(89).string('Creador');
+    w.ubyte(C.OP.SPAWN_ENTITY).ushort(10).ushort(5).coord(34).coord(terrainH(34) - 2).string('Creador');
 });
 serverPacket(function (w) {
-    w.ubyte(C.OP.SPAWN_ENTITY).ushort(10).ushort(6).coord(58).coord(89).string('Vecino'); /* junto al borde */
+    w.ubyte(C.OP.SPAWN_ENTITY).ushort(10).ushort(6).coord(58).coord(terrainH(58) - 2).string('Vecino'); /* junto al borde */
 });
 
 /* 7) Chat de bienvenida */
 serverPacket(function (w) { w.ubyte(C.OP.CHAT).string('Max: ¡Bienvenido a CreadorCraft 2D!'); });
 serverPacket(function (w) { w.ubyte(C.OP.CHAT).string('Servidor: Demo local del motor RetroDual2D (ES3).'); });
+serverPacket(function (w) { w.ubyte(C.OP.CHAT).string('Servidor: Fíjate en los NPCs: caminan y saltan solos, y Vecino hace tp a lo lejos.'); });
+
+/* ------- Animación automática de NPCs (simula Moves del servidor) ------- */
+(function () {
+    /* "Creador": camina de ida y vuelta siguiendo el terreno y salta
+     * cada pocos segundos (supera 0.5 bloques -> sprite de salto). */
+    var cx = 34, dir = 1, jt = 0;
+    window.setInterval(function () {
+        cx += dir * 0.24;
+        if (cx > 40) { dir = -1; }
+        if (cx < 28) { dir = 1; }
+        jt += 0.12;
+        var y = terrainH(cx) - 2;
+        if (jt > 5 && jt < 5.8) { y -= 1.4 * Math.sin((jt - 5) / 0.8 * Math.PI); }
+        if (jt >= 5.8) { jt = 0; }
+        engine.moveEntity(5, cx, y);
+    }, 120);
+
+    /* "Vecino": da vueltas al mundo cruzando el borde (wrap) y de vez
+     * en cuando se TELETRANSPORTA a una parte lejana (sin animación). */
+    var lx = 57, vdir = 1, n = 0;
+    window.setInterval(function () {
+        n++;
+        if (n % 80 === 0) {
+            lx = (lx + 37) % 60; /* teleport lejano */
+        } else {
+            lx += vdir * 0.24;
+            if (lx > 116) { vdir = -1; } /* lógica sin wrap: 4..116 (~2 vueltas) */
+            if (lx < 4) { vdir = 1; }
+        }
+        var wx = ((lx % 60) + 60) % 60;
+        engine.moveEntity(6, wx, terrainH(wx) - 2);
+    }, 120);
+})();
 
 /* ------- Conectar eventos del motor a "la red" (demo: log) ------- */
 engine.on('selfMove', function (x, y) {

@@ -188,6 +188,9 @@
         /* Salto: solo con estado de suelo */
         p.jumping = !p.onGround && self.physics.gravityOn;
 
+        /* Avance horizontal (activa el ciclo de caminar del atlas) */
+        p.moving = !!(st.left || st.right);
+
         /* Física del jugador local */
         var prevX = p.x;
         var moved = self.physics.step(p, st);
@@ -447,7 +450,12 @@
     RetroDual2DEngine.prototype.setGravity = function (on) { this.physics.gravityOn = !!on; this.player.gravityOn = !!on; return this; };
 
     RetroDual2DEngine.prototype.moveSelf = function (x, y) {
-        this.player.x = x; this.player.y = y;
+        var p = this.player;
+        p.x = x; p.y = y;
+        /* Reposicionamiento del servidor (tp/spawn): sin animación de
+         * caminar; el salto se recalcula en el próximo tick de física */
+        p.moving = false;
+        p.jumping = false;
         this.emit('selfMoved', x, y);
         return this;
     };
@@ -466,9 +474,12 @@
     RetroDual2DEngine.prototype.moveEntity = function (worldId, x, y) {
         var e = this._entitiesById[worldId];
         if (e) {
-            e.facing = (x >= e.x) ? 1 : -1;
-            e.x = x; e.y = y;
-            e.lastMoveTs = Date.now();
+            /* Animación automática desde el Move: caminar / salto (>0.5
+             * bloques sobre su suelo) / teleport lejano sin animación.
+             * La mirada usa el camino más corto con wrap (correcto al
+             * cruzar el borde del mundo). */
+            e.autoAnim(x, y, this.world.maxX, Date.now());
+            this.emit('entityMoved', e);
         }
         return this;
     };

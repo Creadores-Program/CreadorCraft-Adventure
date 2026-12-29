@@ -7,7 +7,7 @@
     var C = RD2D.config = {};
 
     /* --- Versiones --- */
-    C.ENGINE_VERSION   = '1.0.0';
+    C.ENGINE_VERSION   = '1.1.0';
     C.PROTOCOL_VERSION = 0x01;
 
     /* --- Plataformas (LoginDatapacket) --- */
@@ -79,7 +79,17 @@
         ENTITY_ATLAS_PX: 64,    /* atlas de entidades 64x64 */
         ENTITY_QUAD_PX: 32,     /* cuadrante 32x32 */
         ENTITY_RENDER_PX: 32,   /* tamaño de render de entidad (1 cuadrante) */
-        AUDIO_MAX_DIST: 48      /* distancia máx. de audio en bloques (~3 pantallas) */
+        AUDIO_MAX_DIST: 48,     /* distancia máx. de audio en bloques (~3 pantallas) */
+
+        /* --- Animación de entidades (v1.1.0) --- */
+        WALK_FRAME_MS: 125,     /* ciclo de caminar: 2 frames (Q1<->Q2) a 8 fps */
+        BREATHE_PERIOD_MS: 2400, /* ciclo de respiración en reposo */
+        BREATHE_AMPLITUDE_PX: 2, /* bajada máx. al respirar (px, muy poco) */
+        ITEM_ROT_SPEED: 6.2832, /* rad/s de rotación del ítem al interactuar (2π) */
+        AIR_EPSILON: 0.5,       /* bloques sobre la línea base para sprite de salto */
+        TP_BLOCKS: 16,          /* desplazamiento mayor a esto en 1 Move = teleport */
+        MOVE_TIMEOUT_MS: 300,   /* sin Moves: la entidad deja de caminar */
+        AIR_STABLE_MS: 450      /* sin cambio de Y en el aire: re-basar (aterrizó) */
     };
 
     /* --- Login corto ISO-639-1 -> short big-endian (ej. 'es' -> 0x6573) --- */

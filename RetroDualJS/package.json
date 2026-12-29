@@ -1,7 +1,7 @@
 {
   "name": "retrodual2d",
   "version": "1.0.0",
-  "description": "",
+  "description": "CreadorCraft Adventure Engine",
   "main": "index.js",
   "directories": {
     "test": "tests"
@@ -11,7 +11,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "dependencies": {
     "acorn": "^8.19.2",

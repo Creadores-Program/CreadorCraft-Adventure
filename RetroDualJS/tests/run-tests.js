@@ -921,17 +921,25 @@ function testPhysicsCamera(assert) {
     assert.assertTrue(eng5.camera.y <= 100, 'cámara dentro del límite inferior');
 }
 
-/* ---------- 9. Entidades y atlas 64x64 ---------- */
+/* ---------- 9. Entidades, atlas 64x64 y animaciones ---------- */
 function testEntityAtlas(assert) {
     assert.beginTest('Entidades: cuadrantes del atlas 64x64');
     var e = new RD.Entity(1, 1, 0, 0, 'Bot');
-    assert.assertEqual(0, e.quad(), 'reposo -> Q1');
+    e.animOffset = 0;
+    assert.assertEqual(0, e.quad(0), 'reposo -> Q1 (0,0) normal');
+    e.moving = true;
+    assert.assertEqual(1, e.quad(0), 'caminando frame 0 -> Q2 (32,0) caminar');
+    assert.assertEqual(0, e.quad(125), 'caminando frame 1 -> Q1 (ciclo 2 frames)');
+    assert.assertEqual(1, e.quad(250), 'caminando frame 2 -> Q2 de nuevo (8 fps)');
+    e.jumping = true; e.moving = false;
+    assert.assertEqual(2, e.quad(0), 'salto quieto -> Q3 (0,32)');
+    e.moving = true;
+    assert.assertEqual(3, e.quad(0), 'salto caminando -> Q4 (32,32)');
+    e.jumping = false; e.moving = false; e.using = true;
+    assert.assertEqual(1, e.quad(0), 'interact en suelo -> como si caminara (Q2)');
+    assert.assertEqual(0, e.quad(125), 'interact en suelo -> alterna a Q1');
     e.jumping = true;
-    assert.assertEqual(2, e.quad(), 'salto -> Q3');
-    e.using = true;
-    assert.assertEqual(3, e.quad(), 'salto+uso -> Q4');
-    e.jumping = false;
-    assert.assertEqual(1, e.quad(), 'uso en suelo -> Q2');
+    assert.assertEqual(2, e.quad(0), 'interact en salto -> Q3 (pose de salto)');
 
     assert.beginTest('Entidades: animación de uso con timeout');
     var e2 = new RD.Entity(2, 1, 0, 0, '');
@@ -945,14 +953,128 @@ function testEntityAtlas(assert) {
     var H = RD.HAND_POINTS;
     assert.assertEqual(23, H.REST.x, 'Q1 mano x=23');
     assert.assertEqual(20, H.REST.y, 'Q1 mano y=20');
-    assert.assertEqual(26, H.USE.x, 'Q2 mano x=26');
-    assert.assertEqual(14, H.USE.y, 'Q2 mano y=14');
-    assert.assertEqual(22, H.JREST.x, 'Q3 mano x=22');
-    assert.assertEqual(18, H.JREST.y, 'Q3 mano y=18');
-    assert.assertEqual(25, H.JUSE.x, 'Q4 mano x=25');
-    assert.assertEqual(15, H.JUSE.y, 'Q4 mano y=15');
+    assert.assertEqual(25, H.WALK.x, 'Q2 mano x=25');
+    assert.assertEqual(20, H.WALK.y, 'Q2 mano y=20');
+    assert.assertEqual(22, H.JUMP.x, 'Q3 mano x=22');
+    assert.assertEqual(18, H.JUMP.y, 'Q3 mano y=18');
+    assert.assertEqual(24, H.JUMP_WALK.x, 'Q4 mano x=24');
+    assert.assertEqual(18, H.JUMP_WALK.y, 'Q4 mano y=18');
+    /* La mano al caminar va poco más adelante que en el normal */
+    assert.assertEqual(2, H.WALK.x - H.REST.x, 'caminar: mano +2 px adelante');
+    assert.assertEqual(0, H.WALK.y - H.REST.y, 'caminar: misma altura de mano');
+    assert.assertEqual(2, H.JUMP_WALK.x - H.JUMP.x, 'salto caminando: mano adelantada');
     /* Espejo al mirar a la izquierda: x' = 32 - x */
     assert.assertEqual(32 - 23, 32 - H.REST.x, 'espejo x válido');
+}
+
+/* ---------- 9b. Animación: respiración, rotación y auto-animación ---------- */
+function testAnimation(assert) {
+    assert.beginTest('Animación: respiración en reposo');
+    var e = new RD.Entity(3, 1, 0, 0, '');
+    e.animOffset = 0;
+    /* En reposo: baja muy poco (0..2 px) y vuelve a la posición normal */
+    var mn = 0, mx = 0, v, k, back0 = false;
+    for (k = 0; k <= 2400; k += 50) {
+        v = e.breatheOffset(k);
+        if (v < mn) { mn = v; }
+        if (v > mx) { mx = v; }
+        if (v === 0 && k > 0) { back0 = true; }
+    }
+    assert.assertEqual(0, mx, 'no sube de su posición normal');
+    assert.assertTrue(mn >= -2 && mn <= -1, 'baja muy poco (1-2 px): ' + mn);
+    assert.assertTrue(back0, 'vuelve a la posición normal');
+    /* No respira caminando / saltando / usando */
+    e.moving = true;
+    assert.assertEqual(0, e.breatheOffset(600), 'no respira caminando');
+    e.moving = false; e.jumping = true;
+    assert.assertEqual(0, e.breatheOffset(600), 'no respira en salto');
+    e.jumping = false; e.using = true;
+    assert.assertEqual(0, e.breatheOffset(600), 'no respira al usar ítem');
+
+    assert.beginTest('Animación: ítem rotando al interactuar');
+    var e4 = new RD.Entity(4, 1, 0, 0, '');
+    assert.assertEqual(0, e4.itemAngle(1000), 'sin uso: ángulo 0');
+    e4.playUse(1000, 350);
+    assert.assertEqualsDelta(0, e4.itemAngle(1000), 0.001, 'inicio del uso: ángulo 0');
+    var mid = e4.itemAngle(1500);
+    assert.assertTrue(mid > 3 && mid < 3.3, '250 ms ~= media vuelta (2π rad/s): ' + mid);
+    assert.assertTrue(e4.itemAngle(1100) > 0 && e4.itemAngle(1100) < 1,
+                      'el ángulo crece con el tiempo');
+    e4.tick(1400);
+    assert.assertEqual(0, e4.itemAngle(1400), 'tras el uso: ángulo 0');
+
+    assert.beginTest('Entidades remotas: animación automática de caminar');
+    var engA = makeEngine(50);
+    var npc = engA.spawnEntity(10, 5, 10, 93, 'NPC');
+    assert.assertFalse(npc.moving, 'recién spawneado: no camina');
+    engA.moveEntity(5, 10.3, 93);
+    assert.assertTrue(npc.moving, 'Move corto -> camina');
+    assert.assertEqual(1, npc.facing, 'mira a la derecha');
+    engA.moveEntity(5, 10.1, 93);
+    assert.assertEqual(-1, npc.facing, 'retrocede -> mira a la izquierda');
+    /* Dejan de llegar Moves: deja de caminar tras el timeout */
+    npc.lastMoveTs = 1000;
+    npc.tick(1500);
+    assert.assertFalse(npc.moving, 'sin Moves recientes: deja de caminar');
+
+    assert.beginTest('Entidades remotas: mirada correcta cruzando el borde (wrap)');
+    var engB = makeEngine(50);
+    var npcB = engB.spawnEntity(10, 6, 49, 93, 'Borde');
+    engB.moveEntity(6, 0.5, 93); /* cruzó el borde 49 -> 0.5 = +1.5 a la derecha */
+    assert.assertEqual(1, npcB.facing, 'cruce del borde: sigue mirando a la derecha');
+    assert.assertTrue(npcB.moving, 'sigue caminando');
+    assert.assertTrue(npcB.x >= 0 && npcB.x < 1, 'posición envuelta: ' + npcB.x);
+
+    assert.beginTest('Entidades remotas: teleport lejano sin animación');
+    var engC = makeEngine(60);
+    var npcC = engC.spawnEntity(10, 7, 5, 93, 'TP');
+    engC.moveEntity(7, 5.3, 93);
+    assert.assertTrue(npcC.moving, 'camina un poco antes del tp');
+    engC.moveEntity(7, 40, 93); /* 35 bloques: parte muy lejana del mundo */
+    assert.assertTrue(npcC.tp, 'marcado como teleport');
+    assert.assertFalse(npcC.moving, 'tp: sin animación de caminar');
+    assert.assertFalse(npcC.jumping, 'tp: sin animación de salto');
+    assert.assertEqual(0, npcC.quad(0), 'tp: cuadrante de reposo');
+    assert.assertEqualsDelta(40, npcC.x, 0.001, 'posición ajustada al destino');
+    assert.assertEqualsDelta(93, npcC.groundY, 0.001, 'línea base de suelo re-basada');
+    /* Tras un tp, un Move corto vuelve a animar con normalidad */
+    engC.moveEntity(7, 40.3, 93);
+    assert.assertFalse(npcC.tp, 'tp limpiado en el siguiente Move');
+    assert.assertTrue(npcC.moving, 'camina de nuevo tras el tp');
+
+    assert.beginTest('Entidades remotas: salto automático sobre 0.5 bloques');
+    var engD = makeEngine(50);
+    var npcD = engD.spawnEntity(10, 8, 20, 93, 'Saltarín');
+    engD.moveEntity(8, 20.3, 92.9); /* subió 0.1: sigue en el suelo */
+    assert.assertFalse(npcD.jumping, '0.1 bloques arriba: sin sprite de salto');
+    engD.moveEntity(8, 20.6, 92.2); /* avanza y queda 0.8 bloques sobre la base */
+    assert.assertTrue(npcD.jumping, 'más de 0.5 bloques arriba: salto');
+    assert.assertTrue(npcD.moving, 'seguía avanzando');
+    assert.assertEqual(3, npcD.quad(0), 'salto avanzando -> Q4 (salto caminando)');
+    engD.moveEntity(8, 20.9, 93.2); /* volvió al nivel del suelo (más abajo) */
+    assert.assertFalse(npcD.jumping, 'de vuelta al suelo');
+    assert.assertEqualsDelta(93.2, npcD.groundY, 0.001, 'línea base sigue a la entidad');
+
+    assert.beginTest('Entidades remotas: aterrizaje en nivel superior re-basa');
+    var npcE = engD.spawnEntity(10, 9, 30, 93, 'Cima');
+    /* Salió volando (o subió saltos) y quedó quieto en Y=91, "en el aire" */
+    engD.moveEntity(9, 30, 91);
+    assert.assertTrue(npcE.jumping, 'subió 2 bloques: en el aire');
+    npcE.lastYChangeTs = 1000;
+    npcE.lastMoveTs = 1000;
+    npcE.tick(2000); /* 1000 ms sin cambio de Y estando en el aire */
+    assert.assertFalse(npcE.jumping, 'sin cambio de Y: aterrizó en un nivel superior');
+    assert.assertEqualsDelta(91, npcE.groundY, 0.001, 'nueva línea base = Y actual');
+
+    assert.beginTest('Jugador: moveSelf (tp del servidor) sin animación');
+    var engF = makeEngine(50);
+    engF.player.moving = true;
+    engF.player.jumping = true;
+    engF.moveSelf(25, 90);
+    assert.assertFalse(engF.player.moving, 'moveSelf: sin animación de caminar');
+    assert.assertFalse(engF.player.jumping, 'moveSelf: sin animación de salto');
+    assert.assertEqualsDelta(25, engF.player.x, 0.001, 'moveSelf: x');
+    assert.assertEqualsDelta(90, engF.player.y, 0.001, 'moveSelf: y');
 }
 
 /* ---------- 10. UI del protocolo ---------- */
@@ -1170,6 +1292,7 @@ function main() {
     testProtocol(assert);
     testPhysicsCamera(assert);
     testEntityAtlas(assert);
+    testAnimation(assert);
     testUI(assert);
     testPolyfills(assert);
     testRender(assert);
