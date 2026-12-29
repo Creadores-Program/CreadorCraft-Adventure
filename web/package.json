@@ -1,0 +1,16 @@
+{
+  "name": "ccaweb",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cliente web de CreadorCraft Adventure (ES3 / HTML 2009) — build de localización estática y minificación",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build/build.js",
+    "test": "node tests/protocol-test.js",
+    "check": "node build/check-es3.js dist/.build-bundle.js"
+  },
+  "devDependencies": {
+    "acorn": "^8.19.2",
+    "uglify-js": "^3.19.3"
+  }
+}

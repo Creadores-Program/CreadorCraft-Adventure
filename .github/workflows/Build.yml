@@ -1,6 +1,11 @@
-# Build.yml — CI de RetroDual2D Engine (RetroDualJS/)
-# Job buildengine: compila el motor, valida sintaxis ES3,
-# ejecuta la suite de tests y sube los JS de dist/ como artefactos.
+# Build.yml — CI de CreadorCraft Adventure
+# Job buildengine: compila el motor RetroDual2D (RetroDualJS/), valida
+#                  sintaxis ES3, ejecuta la suite de tests y sube los JS
+#                  de dist/ como artefactos.
+# Job BuildWeb:    compila el cliente web (web/) — localización estática
+#                  en 5 idiomas, verificación ES3, minificación, pruebas
+#                  de paridad del protocolo y despliegue a GitHub Pages
+#                  con peaceiris/actions-gh-pages (web/dist + /debug).
 name: Build
 
 on:
@@ -8,13 +13,26 @@ on:
     branches: [ main ]
     paths:
       - 'RetroDualJS/**'
+      - 'web/**'
       - '.github/workflows/Build.yml'
   pull_request:
     branches: [ main ]
     paths:
       - 'RetroDualJS/**'
+      - 'web/**'
       - '.github/workflows/Build.yml'
   workflow_dispatch:
+
+# Permisos mínimos para el despliegue a GitHub Pages.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Solo un despliegue de Pages a la vez; los builds en curso no se cancelan.
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   buildengine:
@@ -53,3 +71,75 @@ jobs:
             RetroDualJS/dist/retrodual2d.min.js
           if-no-files-found: error
           retention-days: 90
+
+  buildweb:
+    name: BuildWeb (client web ES3 + Pages)
+    runs-on: ubuntu-latest
+    needs: buildengine
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: web/package.json
+
+      # El cliente web copia el motor desde RetroDualJS/dist, así que
+      # primero se construye el motor en este mismo job.
+      - name: Build engine (RetroDualJS/dist para web/dist)
+        run: |
+          npm install --no-audit --no-fund
+          bash build/build.sh
+        working-directory: RetroDualJS
+
+      - name: Install web build dependencies
+        run: npm install --no-audit --no-fund
+        working-directory: web
+
+      - name: Build web client (l10n estática + ES3 check + minify + /debug)
+        run: node build/build.js
+        working-directory: web
+
+      - name: Run protocol parity tests
+        run: node tests/protocol-test.js
+        working-directory: web
+
+      - name: Verify build output
+        run: |
+          test -f web/dist/index.html
+          test -f web/dist/es/index.html
+          test -f web/dist/en/index.html
+          test -f web/dist/pt/index.html
+          test -f web/dist/it/index.html
+          test -f web/dist/fr/index.html
+          test -f web/dist/es/js/ccaweb.min.js
+          test -f web/dist/es/js/retrodual2d.min.js
+          test -f web/dist/debug/es/index.html
+          test -f web/dist/assets/icon.png
+          echo "web/dist verificado"
+
+      - name: Upload web dist as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ccaweb-dist
+          path: web/dist/
+          if-no-files-found: error
+          retention-days: 90
+
+      # Despliegue a GitHub Pages solo en push a main (no en PRs).
+      - name: Deploy to GitHub Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./web/dist
+          publish_branch: gh-pages
+          force_orphan: false
+          keep_files: false
+          user_name: github-actions[bot]
+          user_email: 41898282+github-actions[bot]@users.noreply.github.com
+          commit_message: 'Deploy CreadorCraft Adventure Web Client (${{ github.sha }})'

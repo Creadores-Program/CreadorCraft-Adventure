@@ -1,0 +1,893 @@
+/* 10-ui.js — Interfaz local del cliente web:
+ *   - Gestor de pantallas y navegación.
+ *   - Splash "Creadores Program Entertainment" (fadeIn del logo, flip de
+ *     "Entertainment" con respaldo sin 3D, expansión y fadeOut).
+ *   - Menú principal (Jugar / Configuración / Cuenta), submenú Jugar
+ *     (2 opciones), ajustes, cuenta y gestor de servidores.
+ *   - Modal genérico, guarda de orientación horizontal y botón
+ *     condicional de pantalla completa.
+ * Todo funciona aunque el motor RetroDual2D falle (desacoplamiento total).
+ */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+    var on = CCAW.compat.on;
+    var off = CCAW.compat.off;
+    var preventDefault = CCAW.compat.preventDefault;
+
+    function $(id) { return window.document.getElementById(id); }
+
+    function CCAUI() {
+        this.currentScreen = 'screen-splash';
+        this.splashDone = false;
+        this._animTimers = [];
+        this._swatchTarget = 'frame';
+        this._modalCb = null;
+        this._fsPoll = null;
+        this._orPoll = null;
+        this.account = { username: null, token: null };
+        this.servers = [];
+    }
+
+    CCAUI.prototype.str = function (key) {
+        var s = (CCAW.config && CCAW.config.strings) || {};
+        return s[key] !== undefined ? s[key] : key;
+    };
+
+    /* ================= Utilidades DOM ================= */
+
+    CCAUI.prototype.show = function (id) {
+        var screens = ['screen-splash', 'screen-boot', 'screen-menu', 'screen-play',
+                       'screen-settings', 'screen-account', 'screen-servers',
+                       'screen-gameload', 'screen-game'];
+        var i;
+        for (i = 0; i < screens.length; i++) {
+            var el = $(screens[i]);
+            if (el) {
+                if (screens[i] === id) { el.className = 'screen visible'; }
+                else { el.className = 'screen'; }
+            }
+        }
+        this.currentScreen = id;
+        /* Música del menú: activa en pantallas de menú, apagada en juego. */
+        if (id === 'screen-game' || id === 'screen-gameload') {
+            CCAW.audio.stopMenuMusic();
+        } else if (this.splashDone) {
+            CCAW.audio.startMenuMusic();
+        }
+    };
+
+    /** Botón medieval con clic de UI incorporado. */
+    CCAUI.prototype.bindBtn = function (id, fn) {
+        var el = typeof id === 'string' ? $(id) : id;
+        if (!el) { return; }
+        var self = this;
+        on(el, 'click', function (ev) {
+            preventDefault(ev);
+            CCAW.audio.playClick();
+            fn.call(self, el);
+        });
+    };
+
+    /* ================= Animación JS (2009-safe) ================= */
+
+    CCAUI.prototype._setOpacity = function (el, v) {
+        try {
+            el.style.opacity = String(v);
+            if (typeof el.style.filter === 'string' || el.filters) {
+                try { el.style.filter = 'alpha(opacity=' + Math.round(v * 100) + ')'; } catch (e) { }
+            }
+        } catch (e) { }
+    };
+
+    CCAUI.prototype._setTransform = function (el, value) {
+        try {
+            var s = el.style;
+            if (typeof s.webkitTransform === 'string') { s.webkitTransform = value; }
+            if (typeof s.MozTransform === 'string') { s.MozTransform = value; }
+            if (typeof s.OTransform === 'string') { s.OTransform = value; }
+            if (typeof s.msTransform === 'string') { s.msTransform = value; }
+            if (typeof s.transform === 'string') { s.transform = value; }
+        } catch (e) { }
+    };
+
+    CCAUI.prototype._has3D = function () {
+        var probe = window.document.createElement('div');
+        var s = probe.style;
+        return typeof s.webkitPerspective === 'string' ||
+               typeof s.MozPerspective === 'string' ||
+               typeof s.OPerspective === 'string' ||
+               typeof s.perspective === 'string';
+    };
+
+    /** Animación genérica por pasos: props = {opacity:[desde,hasta], rotateX:[..]} */
+    CCAUI.prototype.animate = function (el, props, ms, cb) {
+        var self = this;
+        var steps = Math.max(6, Math.round(ms / 30));
+        var step = 0;
+        var names = [], i = 0;
+        for (var k in props) {
+            if (props.hasOwnProperty(k)) { names.push(k); }
+        }
+        var timer = window.setInterval(function () {
+            var t = step / steps;
+            for (i = 0; i < names.length; i++) {
+                var name = names[i];
+                var from = props[name][0], to = props[name][1];
+                var val = from + (to - from) * t;
+                if (name === 'opacity') {
+                    self._setOpacity(el, val);
+                } else if (name === 'rotateX') {
+                    self._setTransform(el, 'rotateX(' + val + 'deg)');
+                } else if (name === 'scale') {
+                    self._setTransform(el, 'scale(' + val + ')');
+                } else if (name === 'letterSpacing') {
+                    try { el.style.letterSpacing = val + 'px'; } catch (e) { }
+                } else if (name === 'fontSize') {
+                    try { el.style.fontSize = val + 'px'; } catch (e) { }
+                }
+            }
+            step++;
+            if (step > steps) {
+                window.clearInterval(timer);
+                if (typeof cb === 'function') { cb(); }
+            }
+        }, ms / steps);
+        this._animTimers.push(timer);
+        return timer;
+    };
+
+    CCAUI.prototype._clearAnims = function () {
+        var i;
+        for (i = 0; i < this._animTimers.length; i++) {
+            window.clearInterval(this._animTimers[i]);
+        }
+        this._animTimers = [];
+    };
+
+    /* ================= Splash ================= */
+
+    CCAUI.prototype.playSplash = function () {
+        var self = this;
+        var splash = $('screen-splash');
+        var logo = splash ? splash.getElementsByTagName('img')[0] : null;
+        var ent = $('entertainment');
+        var inner = null;
+        var wrap = splash ? splash.getElementsByTagName('div') : [];
+        if (wrap.length > 0) { inner = wrap[0]; }
+
+        if (!splash) { this._afterSplash(); return; }
+
+        /* Estado inicial: logo invisible. */
+        this._setOpacity(splash, 1);
+        if (logo) { this._setOpacity(logo, 0); }
+        if (ent) { this._setOpacity(ent, 0); ent.style.visibility = 'hidden'; }
+
+        function skip(ev) {
+            preventDefault(ev);
+            self._finishSplash();
+        }
+        on(splash, 'click', skip);
+
+        var t = this;
+        /* Fase 0: fadeIn del logotipo completo de Creadores Program. */
+        if (logo) {
+            t.animate(logo, { opacity: [0, 1] }, 1100, function () {
+                /* Fase 1: "Entertainment" con flip (respaldo: fade simple). */
+                if (!ent) { t._holdSplash(); return; }
+                ent.style.visibility = 'visible';
+                if (t._has3D()) {
+                    t._setTransform(ent, 'rotateX(90deg)');
+                    t.animate(ent, { opacity: [0, 1], rotateX: [90, 0] }, 850, function () {
+                        /* Fase 2: expansión. */
+                        t.animate(ent, { scale: [1, 1.45], letterSpacing: [4, 12] }, 620, function () {
+                            t._holdSplash();
+                        });
+                    });
+                } else {
+                    /* Navegador de 2009 sin flip 3D: entrada por opacidad y tamaño. */
+                    t.animate(ent, { opacity: [0, 1], fontSize: [30, 40] }, 850, function () {
+                        t.animate(ent, { letterSpacing: [4, 12] }, 620, function () {
+                            t._holdSplash();
+                        });
+                    });
+                }
+            });
+        } else {
+            t._holdSplash();
+        }
+    };
+
+    CCAUI.prototype._holdSplash = function () {
+        var t = this;
+        window.setTimeout(function () {
+            if (!t.splashDone) { t._finishSplash(); }
+        }, 1100);
+    };
+
+    CCAUI.prototype._finishSplash = function () {
+        if (this.splashDone) { return; }
+        this.splashDone = true;
+        this._clearAnims();
+        var t = this;
+        var splash = $('screen-splash');
+        /* Fase 3: fadeOut del splash. */
+        this.animate(splash, { opacity: [1, 0] }, 700, function () {
+            t.show('screen-boot');
+            t._setOpacity(splash, 1);
+            t.runBoot();
+        });
+    };
+
+    /* ================= Pantalla de carga inicial ================= */
+
+    CCAUI.prototype.runBoot = function () {
+        var self = this;
+        var dots = $('boot-dots');
+        var count = 0;
+        var timer = window.setInterval(function () {
+            if (!dots) { window.clearInterval(timer); return; }
+            count = (count + 1) % 4;
+            var s = '';
+            var i;
+            for (i = 0; i < count; i++) { s += '.'; }
+            if (typeof dots.textContent === 'string') { dots.textContent = s; }
+            else { dots.innerHTML = s; }
+        }, 420);
+        this._animTimers.push(timer);
+        window.setTimeout(function () {
+            window.clearInterval(timer);
+            self.show('screen-menu');
+            CCAW.audio.startMenuMusic();
+            self._maybeFirstRun();
+        }, 1800);
+    };
+
+    /* ================= Primer inicio ================= */
+
+    CCAUI.prototype._maybeFirstRun = function () {
+        var self = this;
+        CCAW.store.get('firstRun', function (val) {
+            if (val !== null) { return; }
+            CCAW.store.set('firstRun', '1');
+            self.modal(self.str('first.title'), self.str('first.text'), [
+                { label: self.str('first.action'), primary: true, fn: function () {
+                    self.show('screen-account');
+                } },
+                { label: self.str('first.later'), fn: null }
+            ]);
+        });
+    };
+
+    /* ================= Modal genérico ================= */
+
+    CCAUI.prototype.modal = function (title, text, buttons) {
+        var layer = $('modal-layer');
+        if (!layer) { return; }
+        var t = $('modal-title'), x = $('modal-text'), btns = $('modal-buttons');
+        if (t && typeof t.textContent === 'string') { t.textContent = title; }
+        else if (t) { t.innerHTML = title; }
+        if (x && typeof x.textContent === 'string') { x.textContent = text; }
+        else if (x) { x.innerHTML = text; }
+        /* Limpia botones previos */
+        while (btns.firstChild) { btns.removeChild(btns.firstChild); }
+        var i, self = this;
+        for (i = 0; i < buttons.length; i++) {
+            (function (btn) {
+                var el = window.document.createElement('div');
+                el.className = 'cc-btn cc-btn-small' + (btn.primary ? ' cc-btn-primary' : '');
+                if (typeof el.textContent === 'string') { el.textContent = btn.label; }
+                else { el.innerHTML = btn.label; }
+                on(el, 'click', function (ev) {
+                    preventDefault(ev);
+                    CCAW.audio.playClick();
+                    self.closeModal();
+                    if (typeof btn.fn === 'function') { btn.fn(); }
+                });
+                btns.appendChild(el);
+            })(buttons[i]);
+        }
+        layer.className = 'visible';
+    };
+
+    CCAUI.prototype.closeModal = function () {
+        var layer = $('modal-layer');
+        if (layer) { layer.className = ''; }
+    };
+
+    /* ================= Ajustes ================= */
+
+    CCAUI.prototype._syncSettingsUI = function () {
+        var s = CCAW.theme.settings;
+        var f = $('color-frame'), b = $('color-button');
+        var hf = $('hex-frame'), hb = $('hex-button');
+        if (f && this._colorInputsOk(f)) { f.value = s.frame; }
+        if (b && this._colorInputsOk(b)) { b.value = s.button; }
+        if (hf) { hf.value = s.frame; }
+        if (hb) { hb.value = s.button; }
+        var btnMusic = $('btn-music-toggle');
+        if (btnMusic) {
+            var v = s.music ? this.str('settings.on') : this.str('settings.off');
+            if (typeof btnMusic.textContent === 'string') { btnMusic.textContent = v; }
+            else { btnMusic.innerHTML = v; }
+        }
+    };
+
+    CCAUI.prototype._colorInputsOk = function () {
+        return CCAW.theme.colorInputSupported;
+    };
+
+    CCAUI.prototype._buildSwatches = function () {
+        var holder = $('swatches');
+        if (!holder) { return; }
+        while (holder.firstChild) { holder.removeChild(holder.firstChild); }
+        var self = this;
+        var list = CCAW.SWATCHES || [];
+        var i;
+        for (i = 0; i < list.length; i++) {
+            (function (color) {
+                var sw = window.document.createElement('div');
+                sw.className = 'cc-swatch';
+                sw.style.backgroundColor = color;
+                sw.setAttribute('title', color);
+                on(sw, 'click', function () {
+                    CCAW.audio.playClick();
+                    self.applyColor(self._swatchTarget, color);
+                });
+                holder.appendChild(sw);
+            })(list[i]);
+        }
+    };
+
+    /** Aplica un color al objetivo (frame|button) y persiste. */
+    CCAUI.prototype.applyColor = function (target, hex) {
+        var theme = CCAW.theme;
+        if (!theme.validHex(hex)) { return false; }
+        hex = theme.normalizeHex(hex);
+        theme.settings[target] = hex;
+        theme.apply();
+        this._syncSettingsUI();
+        return true;
+    };
+
+    CCAUI.prototype._bindSettings = function () {
+        var self = this;
+        var f = $('color-frame'), b = $('color-button');
+        var hf = $('hex-frame'), hb = $('hex-button');
+
+        /* Objetivo de las muestras: el último campo enfocado. */
+        on(hf, 'focus', function () { self._swatchTarget = 'frame'; });
+        on(hb, 'focus', function () { self._swatchTarget = 'button'; });
+        on(f, 'click', function () { self._swatchTarget = 'frame'; });
+        on(b, 'click', function () { self._swatchTarget = 'button'; });
+
+        /* input type=color (nativos modernos). */
+        if (CCAW.theme.colorInputSupported) {
+            on(f, 'change', function () {
+                if (f.value) { self.applyColor('frame', f.value); }
+            });
+            on(b, 'change', function () {
+                if (b.value) { self.applyColor('button', b.value); }
+            });
+        } else {
+            /* Sin soporte: se ocultan los pickers y quedan muestras + hex. */
+            if (f) { f.style.display = 'none'; }
+            if (b) { b.style.display = 'none'; }
+        }
+
+        /* Respaldo ES3: entrada hexadecimal. */
+        this.bindBtn('btn-hex-frame', function () {
+            if (!this.applyColor('frame', (hf ? hf.value : '') || '')) {
+                this.modal(this.str('modal.error'), this.str('servers.invalid'), [
+                    { label: this.str('common.accept'), primary: true, fn: null }
+                ]);
+            }
+        });
+        this.bindBtn('btn-hex-button', function () {
+            if (!this.applyColor('button', (hb ? hb.value : '') || '')) {
+                this.modal(this.str('modal.error'), this.str('servers.invalid'), [
+                    { label: this.str('common.accept'), primary: true, fn: null }
+                ]);
+            }
+        });
+
+        this.bindBtn('btn-ent-red', function () {
+            CCAW.theme.settings.ent = 'red';
+            CCAW.theme.apply();
+        });
+        this.bindBtn('btn-ent-green', function () {
+            CCAW.theme.settings.ent = 'green';
+            CCAW.theme.apply();
+        });
+
+        this.bindBtn('btn-music-toggle', function () {
+            CCAW.theme.settings.music = !CCAW.theme.settings.music;
+            CCAW.audio.enabled = CCAW.theme.settings.music;
+            CCAW.theme.persist();
+            if (!CCAW.theme.settings.music) {
+                CCAW.audio.stopMenuMusic();
+            } else {
+                CCAW.audio.startMenuMusic();
+            }
+            this._syncSettingsUI();
+        });
+
+        this.bindBtn('btn-settings-reset', function () {
+            CCAW.theme.reset();
+            this._syncSettingsUI();
+            this.modal(this.str('settings.title'), this.str('settings.resetDone'), [
+                { label: this.str('common.accept'), primary: true, fn: null }
+            ]);
+        });
+    };
+
+    /* ================= Cuenta ================= */
+
+    CCAUI.prototype._syncAccountUI = function () {
+        var status = $('account-status');
+        var loginZone = $('account-login-zone');
+        var logoutZone = $('account-logout-zone');
+        var loggedIn = !!(this.account.username && this.account.token);
+        if (status) {
+            var v = loggedIn ? (this.str('account.loggedAs') + ' ' + this.account.username) :
+                               this.str('account.notLogged');
+            if (typeof status.textContent === 'string') { status.textContent = v; }
+            else { status.innerHTML = v; }
+        }
+        if (loginZone) { loginZone.style.display = loggedIn ? 'none' : 'block'; }
+        if (logoutZone) { logoutZone.style.display = loggedIn ? 'block' : 'none'; }
+    };
+
+    /** Parsea el código de 6 bytes: decimales "12,34,..." o 12 hex. */
+    CCAUI.prototype.parseCode = function (raw) {
+        var s = String(raw || '').replace(/\s+/g, '');
+        var out = [], i;
+        if (s.indexOf(',') >= 0) {
+            var parts = s.split(',');
+            if (parts.length !== 6) { return null; }
+            for (i = 0; i < 6; i++) {
+                var n = parseInt(parts[i], 10);
+                if (isNaN(n) || n < 0 || n > 255) { return null; }
+                out.push(n);
+            }
+            return out;
+        }
+        if (s.charAt(0) === '[' && s.charAt(s.length - 1) === ']') {
+            s = s.substring(1, s.length - 1).replace(/\s+/g, '');
+            if (s.indexOf(',') >= 0) { return this.parseCode(s); }
+        }
+        if (s.length === 12) {
+            for (i = 0; i < 12; i += 2) {
+                var b = parseInt(s.substring(i, i + 2), 16);
+                if (isNaN(b) || b < 0 || b > 255) { return null; }
+                out.push(b);
+            }
+            return out;
+        }
+        return null;
+    };
+
+    CCAUI.prototype._bindAccount = function () {
+        var self = this;
+        var input = $('account-code');
+
+        this.bindBtn('btn-account-login', function () {
+            var code = self.parseCode(input ? input.value : '');
+            if (!code) {
+                self.modal(self.str('modal.error'), self.str('account.codeInvalid'), [
+                    { label: self.str('common.accept'), primary: true, fn: null }
+                ]);
+                return;
+            }
+            /* WakeUp al abrir la interfaz de inicio de sesión (API doc). */
+            CCAW.auth.wakeup();
+            CCAW.auth.login(code, function (res) {
+                if (res.ok && res.token && res.token.length === 32) {
+                    self.account.username = res.username;
+                    self.account.token = res.token;
+                    CCAW.store.set('account',
+                        (res.username || '') + '\x01' + CCAW.theme.tokenToHex(res.token));
+                    self._syncAccountUI();
+                    self.modal(self.str('account.title'),
+                        self.str('account.loginOk').replace('%s', res.username || ''), [
+                        { label: self.str('common.accept'), primary: true, fn: null }
+                    ]);
+                } else if (res.error === 'unauthorized' || res.error === 'http') {
+                    /* 401 = código incorrecto; fallo de red = netFail. */
+                    self.modal(self.str('modal.error'), self.str('account.loginFail'), [
+                        { label: self.str('common.accept'), primary: true, fn: null }
+                    ]);
+                } else {
+                    self.modal(self.str('modal.error'), self.str('account.netFail'), [
+                        { label: self.str('common.accept'), primary: true, fn: null }
+                    ]);
+                }
+            });
+        });
+
+        this.bindBtn('btn-account-logout', function () {
+            self.account.username = null;
+            self.account.token = null;
+            CCAW.store.remove('account');
+            self._syncAccountUI();
+            self.modal(self.str('account.title'), self.str('account.logoutOk'), [
+                { label: self.str('common.accept'), primary: true, fn: null }
+            ]);
+        });
+
+        on(input, 'keydown', function (ev) {
+            var k = ev && (ev.keyCode || ev.which);
+            if (k === 13) {
+                preventDefault(ev);
+                var btn = $('btn-account-login');
+                if (btn) {
+                    if (typeof btn.click === 'function') { btn.click(); }
+                    else if (typeof btn.onclick === 'function') { btn.onclick(); }
+                }
+            }
+        });
+    };
+
+    /* ================= Servidores ================= */
+
+    CCAUI.prototype._loadServers = function (cb) {
+        var self = this;
+        CCAW.store.get('servers', function (val) {
+            self.servers = [];
+            if (val) {
+                var entries = val.split('\x02');
+                var i, parts;
+                for (i = 0; i < entries.length; i++) {
+                    if (!entries[i]) { continue; }
+                    parts = entries[i].split('\x01');
+                    if (parts.length >= 2) {
+                        self.servers.push({
+                            name: parts[0],
+                            addr: parts[1],
+                            added: parts[2] || ''
+                        });
+                    }
+                }
+            }
+            if (typeof cb === 'function') { cb(self.servers); }
+        });
+    };
+
+    CCAUI.prototype._saveServers = function () {
+        var out = [], i;
+        for (i = 0; i < this.servers.length; i++) {
+            out.push(this._cleanName(this.servers[i].name) + '\x01' +
+                     this._cleanName(this.servers[i].addr) + '\x01' +
+                     (this.servers[i].added || ''));
+        }
+        CCAW.store.set('servers', out.join('\x02'));
+    };
+
+    CCAUI.prototype._cleanName = function (s) {
+        return String(s || '').replace(/[\x01\x02]/g, '');
+    };
+
+    CCAUI.prototype._renderServers = function () {
+        var holder = $('servers-list');
+        if (!holder) { return; }
+        while (holder.firstChild) { holder.removeChild(holder.firstChild); }
+        var self = this;
+        var i;
+        if (this.servers.length === 0) {
+            var empty = window.document.createElement('div');
+            empty.className = 'cc-text';
+            var msg = this.str('servers.empty');
+            if (typeof empty.textContent === 'string') { empty.textContent = msg; }
+            else { empty.innerHTML = msg; }
+            holder.appendChild(empty);
+            return;
+        }
+        for (i = 0; i < this.servers.length; i++) {
+            (function (idx) {
+                var entry = self.servers[idx];
+                var box = window.document.createElement('div');
+                box.className = 'server-entry';
+
+                var name = window.document.createElement('div');
+                name.className = 'server-name';
+                if (typeof name.textContent === 'string') { name.textContent = entry.name; }
+                else { name.innerHTML = entry.name; }
+                var addr = window.document.createElement('div');
+                addr.className = 'server-addr';
+                if (typeof addr.textContent === 'string') { addr.textContent = entry.addr; }
+                else { addr.innerHTML = entry.addr; }
+                box.appendChild(name);
+                box.appendChild(addr);
+
+                var actions = window.document.createElement('div');
+                actions.className = 'server-actions';
+
+                function mkBtn(label, cls, fn) {
+                    var b = window.document.createElement('div');
+                    b.className = 'cc-btn cc-btn-small' + (cls ? ' ' + cls : '');
+                    if (typeof b.textContent === 'string') { b.textContent = label; }
+                    else { b.innerHTML = label; }
+                    on(b, 'click', function (ev) {
+                        preventDefault(ev);
+                        CCAW.audio.playClick();
+                        fn();
+                    });
+                    return b;
+                }
+
+                actions.appendChild(mkBtn(self.str('common.connect'), 'cc-btn-primary', function () {
+                    CCAW.game.enter(entry.addr, entry.name);
+                }));
+                actions.appendChild(mkBtn(self.str('common.edit'), '', function () {
+                    self._serverForm(idx);
+                }));
+                actions.appendChild(mkBtn(self.str('common.delete'), 'cc-btn-danger', function () {
+                    self.modal(self.str('servers.title'),
+                        self.str('servers.confirmDelete').replace('%s', entry.name), [
+                        { label: self.str('common.delete'), primary: true, fn: function () {
+                            self.servers.splice(idx, 1);
+                            self._saveServers();
+                            self._renderServers();
+                        } },
+                        { label: self.str('common.cancel'), fn: null }
+                    ]);
+                }));
+                box.appendChild(actions);
+                holder.appendChild(box);
+            })(i);
+        }
+    };
+
+    /** Formulario inline de añadir (idx === null) o editar (idx). */
+    CCAUI.prototype._serverForm = function (idx) {
+        var self = this;
+        var editing = typeof idx === 'number';
+        var holder = $('servers-list');
+        if (!holder) { return; }
+        while (holder.firstChild) { holder.removeChild(holder.firstChild); }
+
+        var frame = window.document.createElement('div');
+        frame.className = 'cc-frame';
+        var title = window.document.createElement('div');
+        title.className = 'cc-panel-title';
+        var t = editing ? this.str('servers.editTitle') : this.str('servers.addTitle');
+        if (typeof title.textContent === 'string') { title.textContent = t; }
+        else { title.innerHTML = t; }
+        frame.appendChild(title);
+
+        function addField(labelText, value) {
+            var l = window.document.createElement('div');
+            l.className = 'cc-label';
+            if (typeof l.textContent === 'string') { l.textContent = labelText; }
+            else { l.innerHTML = labelText; }
+            var input = window.document.createElement('input');
+            input.type = 'text';
+            input.className = 'cc-input';
+            input.value = value || '';
+            frame.appendChild(l);
+            frame.appendChild(input);
+            return input;
+        }
+        var nameInput = addField(this.str('servers.name'), editing ? this.servers[idx].name : '');
+        var addrInput = addField(this.str('servers.address'), editing ? this.servers[idx].addr : '');
+
+        var actions = window.document.createElement('div');
+        actions.style.textAlign = 'center';
+        actions.style.marginTop = '12px';
+        frame.appendChild(actions);
+
+        function mkBtn(label, primary, fn) {
+            var b = window.document.createElement('div');
+            b.className = 'cc-btn cc-btn-small' + (primary ? ' cc-btn-primary' : '');
+            if (typeof b.textContent === 'string') { b.textContent = label; }
+            else { b.innerHTML = label; }
+            on(b, 'click', function (ev) {
+                preventDefault(ev);
+                CCAW.audio.playClick();
+                fn();
+            });
+            actions.appendChild(b);
+            return b;
+        }
+
+        function validate() {
+            var name = self._cleanName(nameInput.value).replace(/^\s+|\s+$/g, '');
+            var addr = self._cleanName(addrInput.value).replace(/^\s+|\s+$/g, '');
+            if (!name || name.length > 32) { return null; }
+            var lower = addr.toLowerCase();
+            if (lower.indexOf('wss://') !== 0 && lower.indexOf('ws://') !== 0) { return null; }
+            if (addr.length < 8 || addr.length > 200) { return null; }
+            var host = addr.substring(lower.indexOf('://') + 3);
+            if (host.indexOf('/') > 0) { host = host.substring(0, host.indexOf('/')); }
+            if (!host || host.length < 3) { return null; }
+            return { name: name, addr: addr };
+        }
+
+        mkBtn(this.str('common.save'), true, function () {
+            var data = validate();
+            if (!data) {
+                self.modal(self.str('modal.error'), self.str('servers.invalid'), [
+                    { label: self.str('common.accept'), primary: true, fn: null }
+                ]);
+                return;
+            }
+            if (editing) {
+                self.servers[idx].name = data.name;
+                self.servers[idx].addr = data.addr;
+            } else {
+                self.servers.push({ name: data.name, addr: data.addr, added: String(Date.now()) });
+            }
+            self._saveServers();
+            self._renderServers();
+        });
+
+        mkBtn(this.str('common.cancel'), false, function () {
+            self._renderServers();
+        });
+
+        holder.appendChild(frame);
+    };
+
+    /* ================= Orientación horizontal ================= */
+
+    CCAUI.prototype._initOrientation = function () {
+        var self = this;
+        var guard = $('orientation-guard');
+        function check() {
+            var portrait = window.innerHeight > window.innerWidth;
+            /* Nunca bloquea durante el splash: el aviso se ve tras el menú. */
+            if (guard) {
+                if (portrait) { guard.className = 'visible'; }
+                else { guard.className = ''; }
+            }
+        }
+        on(window, 'resize', check);
+        this._orPoll = window.setInterval(check, 800);
+        check();
+    };
+
+    /* ================= Pantalla completa condicional ================= */
+
+    CCAUI.prototype._isFullscreen = function () {
+        var d = window.document;
+        return !!(d.fullscreenElement || d.webkitFullscreenElement ||
+                  d.mozFullScreenElement || d.msFullscreenElement ||
+                  (d.webkitIsFullScreen === true) || (d.mozFullScreen === true) ||
+                  (d.msFullscreenElement));
+    };
+
+    CCAUI.prototype._requestFullscreen = function () {
+        var el = window.document.documentElement;
+        var req = el.requestFullscreen || el.webkitRequestFullscreen ||
+                  el.mozRequestFullScreen || el.msRequestFullscreen ||
+                  (window.document.body && window.document.body.requestFullscreen);
+        try {
+            var r = req && req.call(el);
+            if (r && typeof r.then === 'function') {
+                var self = this;
+                r.then(function () {
+                    self._tryLockLandscape();
+                }, function () { });
+            } else {
+                this._tryLockLandscape();
+            }
+        } catch (e) { /* ignorado */ }
+        this._updateFullscreenBtn();
+    };
+
+    /** Bloqueo horizontal (solo permitido en pantalla completa). */
+    CCAUI.prototype._tryLockLandscape = function () {
+        try {
+            var so = window.screen && (window.screen.orientation ||
+                    window.screen.msOrientation || window.screen.mozOrientation);
+            if (so && typeof so.lock === 'function') {
+                var r = so.lock('landscape');
+                if (r && typeof r['catch'] === 'function') { r['catch'](function () { }); }
+            }
+        } catch (e) { /* ignorado: pantalla completa sigue funcionando */ }
+    };
+
+    CCAUI.prototype._updateFullscreenBtn = function () {
+        var btn = $('btn-fullscreen');
+        if (!btn) { return; }
+        if (this._isFullscreen()) {
+            btn.className = ''; /* oculto: ya está en pantalla completa */
+        } else {
+            btn.className = 'fs-visible';
+        }
+    };
+
+    CCAUI.prototype._initFullscreen = function () {
+        var self = this;
+        var btn = $('btn-fullscreen');
+        var d = window.document;
+        on(btn, 'click', function (ev) {
+            preventDefault(ev);
+            CCAW.audio.playClick();
+            self._requestFullscreen();
+        });
+        on(d, 'fullscreenchange', function () { self._updateFullscreenBtn(); });
+        on(d, 'webkitfullscreenchange', function () { self._updateFullscreenBtn(); });
+        on(d, 'mozfullscreenchange', function () { self._updateFullscreenBtn(); });
+        on(d, 'MSFullscreenChange', function () { self._updateFullscreenBtn(); });
+        /* Sondeo para navegadores sin eventos (PWA/WebApp incluida). */
+        this._fsPoll = window.setInterval(function () { self._updateFullscreenBtn(); }, 1000);
+        this._updateFullscreenBtn();
+    };
+
+    /* ================= Init ================= */
+
+    CCAUI.prototype.init = function () {
+        var self = this;
+
+        /* Cuenta guardada */
+        CCAW.store.get('account', function (val) {
+            if (val) {
+                var parts = val.split('\x01');
+                if (parts.length >= 2 && parts[1].length === 64) {
+                    self.account.username = parts[0] || '';
+                    self.account.token = CCAW.theme.hexToToken(parts[1]);
+                }
+            }
+        });
+
+        /* Música según ajustes. */
+        CCAW.audio.enabled = CCAW.theme.settings.music;
+
+        /* Splash + arranque */
+        this.show('screen-splash');
+        this.playSplash();
+
+        /* Navegación */
+        this.bindBtn('btn-menu-play', function () { this.show('screen-play'); });
+        this.bindBtn('btn-menu-settings', function () { this._syncSettingsUI(); this.show('screen-settings'); });
+        this.bindBtn('btn-menu-account', function () { this._syncAccountUI(); this.show('screen-account'); });
+
+        this.bindBtn('btn-play-back', function () { this.show('screen-menu'); });
+        this.bindBtn('btn-settings-back', function () { this.show('screen-menu'); });
+        this.bindBtn('btn-account-back', function () { this.show('screen-menu'); });
+        this.bindBtn('btn-servers-back', function () { this.show('screen-play'); });
+        this.bindBtn('btn-load-cancel', function () { CCAW.game.abort('cancel'); });
+
+        /* Submenú Jugar: 2 opciones (sin texto entre paréntesis). */
+        this.bindBtn('btn-play-official', function () {
+            var url = CCAW.config.officialServerUrl;
+            if (!url) {
+                /* CCASS (software de servidor) aún no publicado. */
+                this.modal(this.str('play.official'), this.str('official.soon'), [
+                    { label: this.str('common.accept'), primary: true, fn: null }
+                ]);
+                return;
+            }
+            CCAW.game.enter(url, 'CreadorCraft Adventure');
+        });
+        this.bindBtn('btn-play-community', function () {
+            this._loadServers(function () { self._renderServers(); });
+            this.show('screen-servers');
+        });
+
+        /* Ajustes / cuenta / servidores */
+        this._buildSwatches();
+        this._bindSettings();
+        this._bindAccount();
+        this.bindBtn('btn-servers-add', function () { this._serverForm(null); });
+        this._syncSettingsUI();
+        this._syncAccountUI();
+
+        /* Juego */
+        this.bindBtn('btn-game-exit', function () {
+            this.modal(this.str('game.exit'), this.str('game.confirmExit'), [
+                { label: this.str('common.yes'), primary: true, fn: function () {
+                    CCAW.game.abort('exit');
+                } },
+                { label: this.str('common.no'), fn: null }
+            ]);
+        });
+
+        /* Utilidades globales */
+        this._initOrientation();
+        this._initFullscreen();
+    };
+
+    CCAW.ui = new CCAUI();
+})(this);
