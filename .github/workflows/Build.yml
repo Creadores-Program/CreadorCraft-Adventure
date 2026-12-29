@@ -25,7 +25,7 @@ on:
 
 # Permisos mínimos para el despliegue a GitHub Pages.
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
