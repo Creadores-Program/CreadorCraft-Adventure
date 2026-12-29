@@ -71,7 +71,7 @@ CCA_PROTOLIB_DIST=/ruta/a/CreadorCraft-Adventure-ProtocolLib/typescript/dist/cjs
   node tests/protocol-test.js
 ```
 
-El CI de GitHub Actions (job `buildweb` en `.github/workflows/Build.yml`) ejecuta todo esto y despliega `web/dist` a GitHub Pages con `peaceiris/actions-gh-pages`.
+El CI de GitHub Actions (job `buildweb` en `.github/workflows/Build.yml`) ejecuta todo esto y despliega `web/dist` a GitHub Pages con `peaceiris/actions-gh-pages`. Como este repositorio usa objetos SHA-256, el paso de despliegue define `GIT_DEFAULT_HASH: sha256` para que el `git init` interno de la action sea compatible con el formato del remoto (sin esa variable, la primera publicación de `gh-pages` falla con el error *"the receiving end does not support this repository's hash algorithm"*).
 
 ## Notas de protocolo
 

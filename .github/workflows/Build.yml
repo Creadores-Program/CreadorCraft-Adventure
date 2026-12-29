@@ -130,9 +130,19 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      # Despliegue a GitHub Pages solo en push a main (no en PRs).
+      # Despliegue a GitHub Pages en push a main (y también con
+      # workflow_dispatch para poder relanzar el deploy a mano).
+      #
+      # GIT_DEFAULT_HASH=sha256: este repositorio usa objetos SHA-256, pero
+      # peaceiris/actions-gh-pages ejecuta `git init` sin argumentos para la
+      # primera publicación (createBranchForce) cuando la rama gh-pages no
+      # existe todavía, creando un repo SHA-1 cuyo push al remoto SHA-256
+      # falla con "the receiving end does not support this repository's
+      # hash algorithm". Con esta variable de entorno el `git init` interno
+      # arranca en SHA-256 y queda compatible con el formato del repo
+      # (validado: git >= 2.4x; los clones posteriores heredan el formato).
       - name: Deploy to GitHub Pages
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -141,3 +151,7 @@ jobs:
           force_orphan: false
           keep_files: false
           commit_message: 'Deploy CreadorCraft Adventure Web Client (${{ github.sha }})'
+        env:
+          # Repositorio con objetos SHA-256: el git interno de la action
+          # debe iniciarse en el mismo formato que el remoto.
+          GIT_DEFAULT_HASH: sha256
