@@ -140,6 +140,4 @@ jobs:
           publish_branch: gh-pages
           force_orphan: false
           keep_files: false
-          user_name: github-actions[bot]
-          user_email: 41898282+github-actions[bot]@users.noreply.github.com
           commit_message: 'Deploy CreadorCraft Adventure Web Client (${{ github.sha }})'
