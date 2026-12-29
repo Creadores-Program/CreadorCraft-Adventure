@@ -280,15 +280,21 @@ img { -ms-interpolation-mode: bicubic; }
 }
 
 /* ---------- Cabeceras con botón volver ---------- */
+/* Barra superior de los paneles: fila propia con altura real para que
+ * el botón Volver NO se monte sobre el marco del panel (antes la barra
+ * medía 0px porque su único contenido era absoluto, y el botón quedaba
+ * aplastado sobre la esquina dorada .cc-frame:before). */
 .panel-topbar {
     position: relative;
-    margin: 14px 0 0 0;
+    height: 44px;
+    margin: 10px 0 0 0;
     text-align: center;
 }
 .panel-topbar .cc-btn-back {
     position: absolute;
-    top: 0;
+    top: 4px;
     left: 14px;
+    z-index: 30; /* siempre por encima del marco y sus esquinas */
 }
 .panel-body {
     max-width: 640px;
