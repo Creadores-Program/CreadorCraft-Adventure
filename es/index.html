@@ -73,8 +73,12 @@ img { -ms-interpolation-mode: bicubic; }
     top: 0; left: 0; right: 0; bottom: 0;
     display: none;
     zoom: 1; /* hasLayout para filtros de opacidad en IE antiguos */
+    /* Los menús largos deben poder hacer scroll (pantallas bajas). */
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
 }
 .screen.visible { display: block; }
+#screen-splash, #screen-game { overflow: hidden; }
 
 /* ---------- Botones medievales ---------- */
 .cc-btn {
@@ -177,34 +181,43 @@ img { -ms-interpolation-mode: bicubic; }
     text-align: center;
 }
 .splash-wrap {
-    position: absolute;
-    top: 42%;
-    left: 50%;
-    width: 0;
-    height: 0;
+    display: table;
+    width: 100%;
+    height: 100%;
     zoom: 1;
 }
 .splash-inner {
-    position: absolute;
-    width: 560px;
-    left: -280px;
+    display: table-cell;
+    vertical-align: middle;
+    text-align: center;
+    padding: 16px 12px;
     zoom: 1; /* hasLayout */
 }
 .splash-logo {
-    display: block;
+    display: inline-block;
     margin: 0 auto;
-    width: 480px;
-    max-width: 480px;
-    height: auto; /* conserva la relación de aspecto */
+    /* El tamaño exacto lo fija JS según la ventana para que NUNCA
+     * se corte (conserva la relación de aspecto del logo). */
+    width: auto;
+    height: auto;
+    max-width: 94%;
     border: 0;
 }
 #entertainment {
-    margin: 14px 0 0 0;
-    font-size: 40px;
+    margin: 18px 0 0 0;
+    font-size: 40px; /* JS lo ajusta al ancho de la ventana */
     font-weight: bold;
     letter-spacing: 4px;
+    line-height: 1.2;
     color: #C1352D; /* rojo heráldico (configurable) */
-    text-shadow: #000000 2px 2px 0, #7A1F1A -1px -1px 0;
+    /* Más grueso: contorno completo en 4 direcciones + profundidad. */
+    text-shadow:
+        #7A1F1A 1px 1px 0,
+        #7A1F1A -1px 1px 0,
+        #7A1F1A 1px -1px 0,
+        #7A1F1A -1px -1px 0,
+        #000000 2px 2px 0,
+        #000000 3px 3px 1px;
     visibility: hidden;
     zoom: 1;
 }
@@ -220,10 +233,10 @@ img { -ms-interpolation-mode: bicubic; }
 /* ---------- Pantalla de carga / menú ---------- */
 .title-img {
     display: block;
-    margin: 0 auto 22px auto;
-    max-width: 70%;
-    width: 480px;
-    height: auto; /* conserva la relación de aspecto */
+    margin: 0 auto 16px auto;
+    /* El tamaño exacto lo fija JS (cabe siempre, conserva el aspecto). */
+    width: auto;
+    height: auto;
     border: 0;
 }
 .center-col {
@@ -239,18 +252,31 @@ img { -ms-interpolation-mode: bicubic; }
 }
 .center-col-cell {
     display: table-cell;
+    /* JS cambia a "top" cuando el contenido no cabe, para que el
+     * scroll llegue a todo (bug clásico de table-cell centrado). */
     vertical-align: middle;
     text-align: center;
-    padding: 20px 10px;
+    padding: 20px 10px 28px 10px;
 }
 #boot-text { font-size: 18px; color: #B8AE98; margin-top: 10px; }
 .menu-buttons { display: block; }
+.menu-buttons .cc-btn {
+    display: block;
+    margin: 8px auto;
+    min-width: 200px;
+    max-width: 340px;
+}
 #menu-version {
     position: absolute;
-    bottom: 10px;
-    right: 14px;
+    bottom: 4px;
+    right: 10px;
     color: #6A6456;
     font-size: 12px;
+    background: #16110B;
+    padding: 2px 8px;
+    -webkit-border-radius: 4px;
+    -moz-border-radius: 4px;
+    border-radius: 4px;
 }
 
 /* ---------- Cabeceras con botón volver ---------- */
@@ -269,7 +295,12 @@ img { -ms-interpolation-mode: bicubic; }
     margin: 0 auto;
     padding: 14px;
 }
-.menu-two .cc-btn { display: block; margin: 10px auto; min-width: 330px; }
+.menu-two .cc-btn {
+    display: block;
+    margin: 8px auto;
+    min-width: 200px;
+    max-width: 340px;
+}
 
 /* ---------- Formularios ---------- */
 .cc-input, .cc-select {
@@ -328,10 +359,10 @@ img { -ms-interpolation-mode: bicubic; }
 }
 .cc-swatch:hover { border-color: #C9A227; }
 .cc-hex {
-    width: 120px;
+    width: 112px;
     display: inline-block;
     vertical-align: middle;
-    margin-left: 8px;
+    margin: 4px 6px 4px 0;
 }
 #ent-color-row .cc-btn { margin-left: 8px; }
 
@@ -394,10 +425,13 @@ img { -ms-interpolation-mode: bicubic; }
 /* ---------- Juego ---------- */
 #screen-game { background: #000000; }
 #game-container { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+/* Esquina SUPERIOR DERECHA: a la izquierda del botón de pantalla
+ * completa, para no encimarse con los corazones/rubíes del HUD del
+ * motor (esquina superior izquierda) ni con chat/pausa (centro). */
 #game-topbar {
     position: absolute;
     top: 8px;
-    left: 10px;
+    right: 52px;
     z-index: 40;
 }
 #btn-game-exit {
@@ -445,11 +479,14 @@ img { -ms-interpolation-mode: bicubic; }
     background: #000000;
     background: rgba(0, 0, 0, 0.72);
     text-align: center;
+    overflow-y: auto; /* modales altos: scroll hasta el botón */
+    -webkit-overflow-scrolling: touch;
 }
 #modal-layer.visible { display: block; }
 #modal-box {
     display: inline-block;
-    margin-top: 10%;
+    margin-top: 8%;
+    margin-bottom: 24px;
     max-width: 480px;
     text-align: left;
     zoom: 1;
