@@ -1,0 +1,3072 @@
+/*!
+ * CreadorCraft Adventure — Cliente Web (ES3 / HTML 2009)
+ * (c) 2026 Creadores Program Entertainment
+ * https://github.com/Creadores-Program/CreadorCraft-Adventure
+ *
+ * Arquitectura (concatenado en orden por build/build.js):
+ *   00-header.js    - Este banner
+ *   01-compat.js    - Polyfills ES3 (Date.now, forEach, indexOf...)
+ *   02-buf.js       - CCABuf: lector/escritor binario Big-Endian (UTF-8 manual)
+ *   03-http.js      - Cadena HTTP: fetch > XMLHttpRequest > ActiveXObject
+ *   04-ws.js        - WebSocket con cadena de fallbacks de constructores
+ *   05-proto.js     - DataPackets del protocolo (paridad con ProtocolLib)
+ *   06-auth.js      - API de autenticación (wakeup/login/get-ticket)
+ *   07-store.js     - Persistencia: IndexedDB > localStorage > sessionStorage/cookies > memoria
+ *   08-audio.js     - Clic de UI + música del menú (.ogg con respaldo silencioso)
+ *   09-theme.js     - Tema medieval + colores personalizables (input color + hex ES3)
+ *   10-ui.js        - Pantallas, splash, menús, modal, orientación, pantalla completa
+ *   11-game.js      - Sesión de juego: glue de red <-> motor RetroDual2D (desacoplado)
+ *   12-main.js      - Arranque
+ *
+ * El motor RetroDual2D se carga bajo demanda al entrar a un servidor;
+ * si falla, la interfaz local sigue siendo navegable.
+ */
+(function (window) {
+    var CCAW = window.CCAW = window.CCAW || {};
+    CCAW.version = '1.0.0';
+    CCAW.config = window.CCAW_CONFIG || {};
+})(this);
+
+/* 01-compat.js — Polyfills mínimos para navegadores ES3 (2009).
+ * Estilo prototype con guarda "si no existe": nunca sobrescribe
+ * implementaciones nativas más nuevas. */
+(function (window) {
+    'use strict';
+
+    /* Date.now (IE8 y anteriores) */
+    if (typeof Date.now !== 'function') {
+        Date.now = function () {
+            return new Date().getTime();
+        };
+    }
+
+    /* Array.prototype.indexOf */
+    if (typeof Array.prototype.indexOf !== 'function') {
+        Array.prototype.indexOf = function (item, from) {
+            var i, len = this.length;
+            if (from === undefined) { from = 0; }
+            if (from < 0) { from += len; }
+            for (i = from; i < len; i++) {
+                if (this[i] === item) { return i; }
+            }
+            return -1;
+        };
+    }
+
+    /* Array.prototype.forEach (usado por este cliente en listas pequeñas) */
+    if (typeof Array.prototype.forEach !== 'function') {
+        Array.prototype.forEach = function (fn, thisArg) {
+            var i, len = this.length;
+            for (i = 0; i < len; i++) {
+                if (i in this) { fn.call(thisArg || window, this[i], i, this); }
+            }
+        };
+    }
+
+    /* String.prototype.trim (no depende de él, pero por si acaso) */
+    if (typeof String.prototype.trim !== 'function') {
+        String.prototype.trim = function () {
+            return this.replace(/^\s+|\s+$/g, '');
+        };
+    }
+
+    /* Utilidades de eventos compatibles ES3 */
+    var CCAW = window.CCAW;
+
+    CCAW.compat = {
+        /** addEventListener + fallback attachEvent */
+        on: function (target, type, fn) {
+            if (target && typeof target.addEventListener === 'function') {
+                target.addEventListener(type, fn, false);
+            } else if (target && typeof target.attachEvent === 'function') {
+                target.attachEvent('on' + type, fn);
+            }
+        },
+        off: function (target, type, fn) {
+            if (target && typeof target.removeEventListener === 'function') {
+                target.removeEventListener(type, fn, false);
+            } else if (target && typeof target.detachEvent === 'function') {
+                target.detachEvent('on' + type, fn);
+            }
+        },
+        /** Evita la acción por defecto en ambos modelos de eventos */
+        preventDefault: function (ev) {
+            if (ev && typeof ev.preventDefault === 'function') { ev.preventDefault(); }
+            else if (ev) { ev.returnValue = false; }
+        },
+        /** Obtiene el elemento objetivo del evento (IE vs estándar) */
+        target: function (ev) {
+            return ev && (ev.target || ev.srcElement) || null;
+        },
+        /** requestAnimationFrame con fallback a setTimeout (para animaciones JS) */
+        raf: function (fn) {
+            var r = window.requestAnimationFrame || window.webkitRequestAnimationFrame ||
+                    window.mozRequestAnimationFrame || window.oRequestAnimationFrame ||
+                    window.msRequestAnimationFrame;
+            if (r) { return r.call(window, fn); }
+            return window.setTimeout(fn, 16);
+        }
+    };
+})(this);
+
+/* 02-buf.js — CCABuf: lector/escritor binario Big-Endian alineado con
+ * ByteBuf de CreadorCraft-Adventure-ProtocolLib (TypeScript).
+ *
+ * - Escrituras: byte/ubyte, short/ushort, int/uint, float, double, boolean,
+ *   string (ushort de longitud + bytes UTF-8) y arrays de bytes/ushorts.
+ * - Almacenamiento interno: Array de números 0..255 (ES3 puro).
+ * - UTF-8 codificado/decodificado a mano: SIN TextEncoder/TextDecoder.
+ */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+
+    function hasTypedArrays() {
+        return typeof window.Uint8Array === 'function' && typeof window.ArrayBuffer !== 'undefined';
+    }
+
+    /* ---------- UTF-8 manual ---------- */
+    function utf8Encode(str) {
+        var out = [], i, c, c2, c3, len = str.length;
+        for (i = 0; i < len; i++) {
+            c = str.charCodeAt(i);
+            if (c < 0x80) {
+                out.push(c);
+            } else if (c < 0x800) {
+                out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));
+            } else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < len) {
+                /* par sustituto UTF-16 -> punto de código completo */
+                c2 = str.charCodeAt(i + 1);
+                if (c2 >= 0xDC00 && c2 <= 0xDFFF) {
+                    c3 = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00);
+                    out.push(
+                        0xF0 | (c3 >> 18),
+                        0x80 | ((c3 >> 12) & 0x3F),
+                        0x80 | ((c3 >> 6) & 0x3F),
+                        0x80 | (c3 & 0x3F)
+                    );
+                    i++;
+                } else {
+                    out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+                }
+            } else {
+                out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+            }
+        }
+        return out;
+    }
+
+    function utf8Decode(bytes, from, to) {
+        var out = [], i = from, c, c2, c3, c4;
+        while (i < to) {
+            c = bytes[i];
+            if (c < 0x80) {
+                out.push(String.fromCharCode(c));
+                i++;
+            } else if ((c & 0xE0) === 0xC0) {
+                c2 = (i + 1 < to) ? bytes[i + 1] : 0;
+                out.push(String.fromCharCode(((c & 0x1F) << 6) | (c2 & 0x3F)));
+                i += 2;
+            } else if ((c & 0xF0) === 0xE0) {
+                c2 = (i + 1 < to) ? bytes[i + 1] : 0;
+                c3 = (i + 2 < to) ? bytes[i + 2] : 0;
+                out.push(String.fromCharCode(((c & 0x0F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F)));
+                i += 3;
+            } else {
+                c2 = (i + 1 < to) ? bytes[i + 1] : 0;
+                c3 = (i + 2 < to) ? bytes[i + 2] : 0;
+                c4 = (i + 3 < to) ? bytes[i + 3] : 0;
+                out.push(String.fromCharCode((((c & 0x07) << 18) | ((c2 & 0x3F) << 12) | ((c3 & 0x3F) << 6) | (c4 & 0x3F))));
+                i += 4;
+            }
+        }
+        return out.join('');
+    }
+
+    /* ---------- Conversión de tipos de entrada ---------- */
+    /** Convierte Array | ArrayBuffer | Uint8Array a Array de números. */
+    function toByteArray(data) {
+        var i, len, out, view;
+        if (!data) { return []; }
+        if (typeof data === 'string') { return utf8Encode(data); }
+        if (data instanceof Array || (typeof data === 'object' && typeof data.length === 'number' && !(data.buffer))) {
+            out = [];
+            for (i = 0, len = data.length; i < len; i++) { out.push(data[i] & 0xFF); }
+            return out;
+        }
+        if (typeof window.Uint8Array === 'function' && data instanceof window.Uint8Array) {
+            out = [];
+            for (i = 0, len = data.length; i < len; i++) { out.push(data[i] & 0xFF); }
+            return out;
+        }
+        if (typeof window.ArrayBuffer !== 'undefined' && data instanceof window.ArrayBuffer && typeof window.Uint8Array === 'function') {
+            view = new window.Uint8Array(data);
+            out = [];
+            for (i = 0, len = view.length; i < len; i++) { out.push(view[i] & 0xFF); }
+            return out;
+        }
+        return [];
+    }
+
+    /** Convierte un Array de bytes a ArrayBuffer (o null si no existen typed arrays). */
+    function toArrayBuffer(bytes) {
+        var i, len, view;
+        if (!hasTypedArrays()) { return null; }
+        view = new window.Uint8Array(bytes.length);
+        for (i = 0, len = bytes.length; i < len; i++) { view[i] = bytes[i] & 0xFF; }
+        return view.buffer;
+    }
+
+    /* ---------- CCABuf ---------- */
+    function CCABuf(dataOrCapacity) {
+        this.bytes = [];
+        this.offset = 0;
+        if (dataOrCapacity !== undefined && dataOrCapacity !== null) {
+            if (typeof dataOrCapacity === 'number') {
+                /* capacidad inicial: solo reservamos posiciones si es grande */
+            } else {
+                this.bytes = toByteArray(dataOrCapacity);
+            }
+        }
+    }
+
+    CCABuf.hasTypedArrays = hasTypedArrays;
+    CCABuf.toByteArray = toByteArray;
+    CCABuf.toArrayBuffer = toArrayBuffer;
+    CCABuf.utf8Encode = utf8Encode;
+    CCABuf.utf8Decode = utf8Decode;
+
+    CCABuf.prototype.readableBytes = function () {
+        return this.bytes.length - this.offset;
+    };
+    CCABuf.prototype.getOffset = function () { return this.offset; };
+    CCABuf.prototype.setOffset = function (o) { this.offset = o; };
+    CCABuf.prototype.getArray = function () { return this.bytes; };
+
+    /* ---- Escritura (aplica en el offset actual; append puro) ---- */
+    CCABuf.prototype.writeByte = function (v) {
+        this.bytes.push(v & 0xFF);
+        return this;
+    };
+    CCABuf.prototype.writeUnsignedByte = function (v) {
+        this.bytes.push(v & 0xFF);
+        return this;
+    };
+    CCABuf.prototype.writeShort = function (v) {
+        v = v << 0; /* coerce a int32 */
+        this.bytes.push((v >> 8) & 0xFF, v & 0xFF);
+        return this;
+    };
+    CCABuf.prototype.writeUnsignedShort = function (v) {
+        v = v >>> 0;
+        this.bytes.push((v >> 8) & 0xFF, v & 0xFF);
+        return this;
+    };
+    CCABuf.prototype.writeInt = function (v) {
+        v = v << 0;
+        this.bytes.push((v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+        return this;
+    };
+    CCABuf.prototype.writeUnsignedInt = function (v) {
+        v = v >>> 0;
+        this.bytes.push((v >>> 24) & 0xFF, (v >>> 16) & 0xFF, (v >>> 8) & 0xFF, v & 0xFF);
+        return this;
+    };
+    CCABuf.prototype.writeFloat = function (v) {
+        return this.writeDouble(v === v ? v : 0);
+    };
+    CCABuf.prototype.writeDouble = function (v) {
+        /* IEEE754 little-endian a mano (los bytes se escriben en un buffer
+         * temporal DataView y se reordenan a Big-Endian). */
+        if (typeof window.DataView === 'function' && typeof window.ArrayBuffer !== 'undefined') {
+            var ab = new window.ArrayBuffer(8);
+            var dv = new window.DataView(ab);
+            dv.setFloat64(0, v === v ? v : 0, false); /* false = big-endian */
+            var view = new window.Uint8Array(ab), i;
+            for (i = 0; i < 8; i++) { this.bytes.push(view[i]); }
+        } else {
+            /* Respaldo ES3: solo enteros (suficiente para este protocolo,
+             * que no usa float/double en el wire actual). */
+            var iv = Math.round(v === v ? v : 0);
+            iv = iv < 0 ? iv : iv;
+            var hi = Math.floor(iv / 0x100000000);
+            var lo = iv - hi * 0x100000000;
+            this.writeUnsignedInt(hi);
+            this.writeUnsignedInt(lo);
+        }
+        return this;
+    };
+    CCABuf.prototype.writeBoolean = function (v) {
+        this.bytes.push(v ? 1 : 0);
+        return this;
+    };
+    CCABuf.prototype.writeString = function (str) {
+        str = String(str === undefined || str === null ? '' : str);
+        var enc = utf8Encode(str);
+        this.writeUnsignedShort(enc.length);
+        var i, len = enc.length;
+        for (i = 0; i < len; i++) { this.bytes.push(enc[i]); }
+        return this;
+    };
+    CCABuf.prototype.writeBytes = function (src) {
+        var arr = toByteArray(src), i, len = arr.length;
+        for (i = 0; i < len; i++) { this.bytes.push(arr[i] & 0xFF); }
+        return this;
+    };
+    CCABuf.prototype.writeUnsignedShorts = function (src) {
+        var i, len = src.length;
+        for (i = 0; i < len; i++) { this.writeUnsignedShort(src[i]); }
+        return this;
+    };
+
+    /* ---- Lectura ---- */
+    CCABuf.prototype._need = function (n, who) {
+        if (this.offset + n > this.bytes.length) {
+            throw new Error('CCABuf: no hay bytes suficientes para leer ' + who + ' (offset=' + this.offset + ')');
+        }
+    };
+    CCABuf.prototype.readByte = function () {
+        this._need(1, 'byte');
+        return (this.bytes[this.offset++] << 24) >> 24;
+    };
+    CCABuf.prototype.readUnsignedByte = function () {
+        this._need(1, 'ubyte');
+        return this.bytes[this.offset++] & 0xFF;
+    };
+    CCABuf.prototype.readShort = function () {
+        this._need(2, 'short');
+        var v = (this.bytes[this.offset] << 8) | this.bytes[this.offset + 1];
+        this.offset += 2;
+        return (v << 16) >> 16;
+    };
+    CCABuf.prototype.readUnsignedShort = function () {
+        this._need(2, 'ushort');
+        var v = (this.bytes[this.offset] << 8) | this.bytes[this.offset + 1];
+        this.offset += 2;
+        return v & 0xFFFF;
+    };
+    CCABuf.prototype.readInt = function () {
+        this._need(4, 'int');
+        var v = (this.bytes[this.offset] << 24) | (this.bytes[this.offset + 1] << 16) |
+                (this.bytes[this.offset + 2] << 8) | this.bytes[this.offset + 3];
+        this.offset += 4;
+        return v << 0;
+    };
+    CCABuf.prototype.readUnsignedInt = function () {
+        this._need(4, 'uint');
+        var v = ((this.bytes[this.offset] << 24) | (this.bytes[this.offset + 1] << 16) |
+                (this.bytes[this.offset + 2] << 8) | this.bytes[this.offset + 3]) >>> 0;
+        this.offset += 4;
+        return v;
+    };
+    CCABuf.prototype.readBoolean = function () {
+        this._need(1, 'boolean');
+        return this.bytes[this.offset++] !== 0;
+    };
+    CCABuf.prototype.readBytes = function (n) {
+        this._need(n, 'byte[' + n + ']');
+        var out = this.bytes.slice(this.offset, this.offset + n);
+        this.offset += n;
+        return out;
+    };
+    CCABuf.prototype.readUnsignedShorts = function (n) {
+        var out = [], i;
+        this._need(n * 2, 'ushort[' + n + ']');
+        for (i = 0; i < n; i++) { out.push(this.readUnsignedShort()); }
+        return out;
+    };
+    CCABuf.prototype.readString = function () {
+        var len = this.readUnsignedShort();
+        if (len === 0) { return ''; }
+        this._need(len, 'string');
+        var s = utf8Decode(this.bytes, this.offset, this.offset + len);
+        this.offset += len;
+        return s;
+    };
+
+    CCAW.CCABuf = CCABuf;
+})(this);
+
+/* 03-http.js — Cadena HTTP con retrocompatibilidad ES3:
+ *   fetch > XMLHttpRequest > ActiveXObject('Microsoft.XMLHTTP')
+ * Todas las peticiones del cliente son POST binarios
+ * (application/octet-stream), como exige la API de autenticación. */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+
+    /** Respuesta: { ok:boolean, status:number, bytes:Array } */
+    function CCAHttp() {
+        this.lastError = '';
+    }
+
+    /** Indica si existe algún mecanismo de transporte disponible. */
+    CCAHttp.prototype.isSupported = function () {
+        return typeof window.fetch === 'function' ||
+               typeof window.XMLHttpRequest !== 'undefined' &&
+               typeof new window.XMLHttpRequest().open === 'function' ||
+               (typeof window.ActiveXObject === 'function' && CCAHttp._tryActiveX());
+    };
+    CCAHttp._tryActiveX = function () {
+        try {
+            var x = new window.ActiveXObject('Microsoft.XMLHTTP');
+            return typeof x.open === 'function';
+        } catch (e) {
+            return false;
+        }
+    };
+
+    /**
+     * POST binario. body: Array de bytes 0..255.
+     * cb({ok, status, bytes}) SIEMPRE se invoca (una sola vez).
+     */
+    CCAHttp.prototype.post = function (url, body, cb) {
+        var self = this;
+        /* 1) fetch (moderno; acepta ArrayBuffer como cuerpo) */
+        if (typeof window.fetch === 'function' && CCAW.CCABuf.hasTypedArrays()) {
+            var ab = CCAW.CCABuf.toArrayBuffer(body);
+            window.fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body: ab
+            }).then(function (res) {
+                return res.arrayBuffer();
+            }).then(function (buf) {
+                cb({ ok: true, status: 200, bytes: CCAW.CCABuf.toByteArray(buf) });
+            }, function (err) {
+                /* Fallo de fetch: probamos el siguiente eslabón ANTES de rendirnos */
+                self._xhr(url, body, cb, true);
+            });
+            return;
+        }
+        /* 2/3) XHR / ActiveXObject */
+        this._xhr(url, body, cb, false);
+    };
+
+    CCAHttp.prototype._xhr = function (url, body, cb, fetchFailed) {
+        var xhr = null;
+        try {
+            if (typeof window.XMLHttpRequest !== 'undefined') {
+                xhr = new window.XMLHttpRequest();
+            } else if (typeof window.ActiveXObject === 'function') {
+                xhr = new window.ActiveXObject('Microsoft.XMLHTTP');
+            }
+        } catch (e) {
+            xhr = null;
+        }
+        if (!xhr) {
+            cb({ ok: false, status: 0, bytes: [], error: 'No HTTP transport' });
+            return;
+        }
+        var done = false;
+        function finish(ok, status, bytes) {
+            if (done) { return; }
+            done = true;
+            cb({ ok: ok, status: status, bytes: bytes });
+        }
+        function onReadyState() {
+            if (xhr.readyState !== 4) { return; }
+            var status = 0;
+            try { status = xhr.status; } catch (e) { status = 0; }
+            /* Local file:// da status 0 con respuesta válida; aquí solo usamos https. */
+            var bytes = [];
+            var resp = xhr.response;
+            if (resp && typeof resp === 'object') {
+                bytes = CCAW.CCABuf.toByteArray(resp);
+            } else if (typeof window.VBArray === 'function' && typeof xhr.responseBody !== 'undefined' && xhr.responseText === undefined) {
+                /* IE antiguo: VBArray sobre responseBody */
+                try {
+                    var vba = new window.VBArray(xhr.responseBody).toArray();
+                    bytes = vba;
+                } catch (e) { bytes = []; }
+            }
+            finish(status >= 200 && status < 300, status, bytes);
+        }
+        if (typeof xhr.addEventListener === 'function') {
+            xhr.addEventListener('readystatechange', onReadyState, false);
+        } else if (typeof xhr.attachEvent === 'function') {
+            xhr.attachEvent('onreadystatechange', onReadyState);
+        }
+        try {
+            xhr.open('POST', url, true);
+        } catch (e) {
+            finish(false, 0, []);
+            return;
+        }
+        try {
+            if ('responseType' in xhr) {
+                xhr.responseType = 'arraybuffer';
+            }
+        } catch (e) { /* algunos navegadores lanzan al asignar responseType */ }
+        var abBody = CCAW.CCABuf.toArrayBuffer(body);
+        try {
+            if (abBody !== null) {
+                xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+                xhr.send(abBody);
+            } else {
+                /* Sin typed arrays: convertimos a latin-1 string crudo
+                 * (solo byte a byte con fromCharCode). */
+                var s = '', i, n = body.length;
+                for (i = 0; i < n; i++) { s += String.fromCharCode(body[i] & 0xFF); }
+                xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+                xhr.send(s);
+            }
+        } catch (e) {
+            finish(false, 0, []);
+        }
+    };
+
+    CCAW.http = new CCAHttp();
+})(this);
+
+/* 04-ws.js — WebSocket con cadena de fallbacks de constructores:
+ *   window.WebSocket || window.webkitWebSocket || window.MozWebSocket ||
+ *   window.OWebSocket || window.msWebSocket
+ * Si ninguno existe, expone un estado limpio de no soportado sin romper la UI.
+ * El protocolo de juego es estrictamente binario (application/octet-stream). */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+
+    function getWSCtor() {
+        return window.WebSocket || window.webkitWebSocket || window.MozWebSocket ||
+               window.OWebSocket || window.msWebSocket || null;
+    }
+
+    function CCAWS() {
+        this.ws = null;
+        this.handlers = null;
+        this.closed = false;
+        this._watchdog = null;
+        this.lastRecv = 0;
+    }
+
+    CCAWS.prototype.isSupported = function () {
+        return getWSCtor() !== null;
+    };
+
+    /** ¿Puede este navegador transportar datos BINARIOS por WebSocket? */
+    CCAWS.prototype.isBinarySupported = function () {
+        return this.isSupported() && CCAW.CCABuf.hasTypedArrays();
+    };
+
+    CCAWS.prototype.isConnected = function () {
+        return !!this.ws && this.ws.readyState === 1 /* OPEN */;
+    };
+
+    /**
+     * handlers: { onOpen(), onMessage(bytesArray), onClose(reason), onError(msg) }
+     * Devuelve true si la conexión pudo iniciarse.
+     */
+    CCAWS.prototype.connect = function (url, handlers) {
+        var WS = getWSCtor(), self = this;
+        if (!WS) {
+            if (handlers && handlers.onError) { handlers.onError('ws-unsupported'); }
+            return false;
+        }
+        if (!CCAW.CCABuf.hasTypedArrays()) {
+            if (handlers && handlers.onError) { handlers.onError('binary-unsupported'); }
+            return false;
+        }
+        this.handlers = handlers || {};
+        this.closed = false;
+        try {
+            this.ws = new WS(url);
+        } catch (e) {
+            this.ws = null;
+            if (this.handlers.onError) { this.handlers.onError(String(e && e.message ? e.message : e)); }
+            return false;
+        }
+        this.ws.binaryType = 'arraybuffer';
+        if (typeof this.ws.addEventListener === 'function') {
+            this.ws.addEventListener('open', function () { self._onOpen(); }, false);
+            this.ws.addEventListener('message', function (ev) { self._onMessage(ev); }, false);
+            this.ws.addEventListener('close', function (ev) { self._onClose(ev); }, false);
+            this.ws.addEventListener('error', function () { self._onError(); }, false);
+        } else if (typeof this.ws.attachEvent === 'function') {
+            this.ws.attachEvent('onopen', function () { self._onOpen(); });
+            this.ws.attachEvent('onmessage', function (ev) { self._onMessage(ev); });
+            this.ws.attachEvent('onclose', function (ev) { self._onClose(ev); });
+            this.ws.attachEvent('onerror', function () { self._onError(); });
+        }
+        return true;
+    };
+
+    CCAWS.prototype._onOpen = function () {
+        if (this.handlers && this.handlers.onOpen) { this.handlers.onOpen(); }
+    };
+
+    CCAWS.prototype._onMessage = function (ev) {
+        var data = ev && (ev.data !== undefined ? ev.data : ev);
+        if (typeof data === 'string') {
+            /* Sin soporte binario real (binaryType ignorado): estado limpio. */
+            this.close('binary-unsupported');
+            return;
+        }
+        var bytes = CCAW.CCABuf.toByteArray(data);
+        if (this.handlers && this.handlers.onMessage) {
+            this.handlers.onMessage(bytes);
+        }
+    };
+
+    CCAWS.prototype._onClose = function (ev) {
+        if (this.closed) { return; }
+        this.closed = true;
+        this._stopWatchdog();
+        var reason = '';
+        try {
+            if (ev && ev.reason) { reason = String(ev.reason); }
+        } catch (e) { reason = ''; }
+        if (this.handlers && this.handlers.onClose) { this.handlers.onClose(reason); }
+    };
+
+    CCAWS.prototype._onError = function () {
+        /* El navegador normalmente encadena un close tras el error. */
+        if (this.handlers && this.handlers.onError) { this.handlers.onError('ws-error'); }
+    };
+
+    /** Envía un Array de bytes. Devuelve true si se pudo despachar. */
+    CCAWS.prototype.send = function (bytes) {
+        if (!this.ws || this.ws.readyState !== 1) { return false; }
+        var ab = CCAW.CCABuf.toArrayBuffer(bytes);
+        try {
+            if (ab !== null) {
+                this.ws.send(ab);
+                return true;
+            }
+            this.ws.send(new window.Uint8Array(bytes));
+            return true;
+        } catch (e) {
+            try {
+                var s = '', i, n = bytes.length;
+                for (i = 0; i < n; i++) { s += String.fromCharCode(bytes[i] & 0xFF); }
+                this.ws.send(s);
+                return true;
+            } catch (e2) {
+                return false;
+            }
+        }
+    };
+
+    /** Cierra la conexión activa (idempotente). */
+    CCAWS.prototype.close = function (reason) {
+        if (this.ws) {
+            try { this.ws.close(); } catch (e) { /* ya cerrado */ }
+            this.ws = null;
+        }
+        if (!this.closed) {
+            this.closed = true;
+            this._stopWatchdog();
+            if (this.handlers && this.handlers.onClose) { this.handlers.onClose(reason || ''); }
+        }
+    };
+
+    /* Watchdog de inactividad: 120s sin datos => cierre por timeout. */
+    CCAWS.prototype.startWatchdog = function (timeoutMs, onTimeout) {
+        var self = this;
+        this.lastRecv = Date.now();
+        this._stopWatchdog();
+        this._watchdog = window.setInterval(function () {
+            if (self.closed) { self._stopWatchdog(); return; }
+            if (Date.now() - self.lastRecv > timeoutMs) {
+                self._stopWatchdog();
+                if (onTimeout) { onTimeout(); }
+                self.close('timeout');
+            }
+        }, 5000);
+    };
+    CCAWS.prototype.notifyActivity = function () {
+        this.lastRecv = Date.now();
+    };
+    CCAWS.prototype._stopWatchdog = function () {
+        if (this._watchdog) {
+            window.clearInterval(this._watchdog);
+            this._watchdog = null;
+        }
+    };
+
+    CCAW.ws = new CCAWS();
+})(this);
+
+/* 05-proto.js — DataPackets del protocolo CreadorCraft Adventure.
+ *
+ * Paridad binaria 1:1 con CreadorCraft-Adventure-ProtocolLib (TypeScript):
+ * formato de wire [opcode:u8][payload], Big-Endian, strings con
+ * ushort de longitud + bytes UTF-8 y coordenadas escaladas (*100).
+ *
+ * Opcodes (ver Protocol-Doc):
+ *   0x01 LOGIN      0x02 PING        0x03 DISCONNECT  0x04 ASSETS
+ *   0x05 LEVEL      0x06 SET_AMBIENT 0x07 SET_BG_COLOR 0x08 SET_BG_ASSET
+ *   0x09 SET_TIME   0x0A SET_WEATHER 0x0B SET_LIQUID  0x0C SET_VOID
+ *   0x0D SET_INVENTORY 0x0E SET_PLAYER_ENTITY 0x0F SPAWN_ENTITY
+ *   0x10 SET_SPAWN  0x11 DONE        0x12 SET_RUBIES  0x13 SET_XP
+ *   0x14 REMOVE_ENTITY 0x15 BULK_BLOCK_UPDATE 0x16 BLOCK_UPDATE
+ *   0x17 SET_ITEM_BY_INDEX 0x18 INTERACT 0x19 SET_SPEED 0x1A SET_HEALTH
+ *   0x1B SET_GRAVITY 0x1C SET_PAUSE 0x1D CHAT       0x1E MOVE
+ *   0x1F UI (bidireccional)  0x20 PLAY_SOUND  0x21 STOP_SOUND
+ *   0x22 SET_ITEM_HAND
+ */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+    var Buf = CCAW.CCABuf;
+
+    var OP = {
+        LOGIN: 0x01,
+        PING: 0x02,
+        DISCONNECT: 0x03,
+        ASSETS: 0x04,
+        LEVEL: 0x05,
+        SET_AMBIENT: 0x06,
+        SET_BACKGROUND_COLOR: 0x07,
+        SET_BACKGROUND_ASSET: 0x08,
+        SET_TIME: 0x09,
+        SET_WEATHER: 0x0A,
+        SET_LIQUID_BLOCKS: 0x0B,
+        SET_VOID_BLOCKS: 0x0C,
+        SET_INVENTORY: 0x0D,
+        SET_PLAYER_ENTITY: 0x0E,
+        SPAWN_ENTITY: 0x0F,
+        SET_SPAWN: 0x10,
+        DONE: 0x11,
+        SET_RUBIES: 0x12,
+        SET_XP: 0x13,
+        REMOVE_ENTITY: 0x14,
+        BULK_BLOCK_UPDATE: 0x15,
+        BLOCK_UPDATE: 0x16,
+        SET_ITEM_BY_INDEX: 0x17,
+        INTERACT: 0x18,
+        SET_SPEED: 0x19,
+        SET_HEALTH: 0x1A,
+        SET_GRAVITY: 0x1B,
+        SET_PAUSE: 0x1C,
+        CHAT: 0x1D,
+        MOVE: 0x1E,
+        UI: 0x1F,
+        PLAY_SOUND: 0x20,
+        STOP_SOUND: 0x21,
+        SET_ITEM_HAND: 0x22
+    };
+
+    /* Plataformas (Protocol-Doc / Platform.ts) */
+    var PLATFORM = {
+        UNKNOWN: 0x00, ANDROID: 0x01, LINUX: 0x02, J2ME: 0x03, MAC: 0x04,
+        BSD: 0x05, SOLARIS: 0x06, RASPBERRY_PI: 0x07, IOS: 0x08, NINTENDO: 0x09,
+        PSP: 0x0A, PSVITA: 0x0B, SYMBIAN_OS: 0x0C, BLACKBERRY: 0x0D, PALM_OS: 0x0E,
+        FIREFOX_OS: 0x0F, XBOX: 0x10, PLAYSTATION: 0x11, WEB: 0x12,
+        WINDOWS_PHONE: 0x13, WINDOWS: 0x14, JAVA: 0x15, KAI_OS: 0x16, WEB_OS: 0x17,
+        TIZEN_OS: 0x18, CHROME_OS: 0x19, FIRE_OS: 0x1A
+    };
+
+    var PROTOCOL_VERSION = 0x01;
+
+    /** ISO-639-1 de 2 letras -> short Big-Endian (ej. 'es' => 25971). */
+    function langToShort(lang) {
+        var a = lang.charCodeAt(0) & 0xFF, b = lang.charCodeAt(1) & 0xFF;
+        return ((a << 8) | b) & 0xFFFF;
+    }
+
+    /* ================= Codificación (cliente -> servidor) ================= */
+
+    /** LoginDatapacket 0x01: plataforma, idioma, versión y ticket de 6 bytes. */
+    function encodeLogin(platform, lang, ticket) {
+        var w = new Buf();
+        w.writeUnsignedByte(OP.LOGIN);
+        w.writeByte(platform);
+        w.writeShort(langToShort(lang));
+        w.writeByte(PROTOCOL_VERSION);
+        w.writeBytes(ticket && ticket.length === 6 ? ticket : [0, 0, 0, 0, 0, 0]);
+        return w.getArray();
+    }
+
+    function encodePing() {
+        return [OP.PING];
+    }
+
+    function encodeDone() {
+        return [OP.DONE];
+    }
+
+    function encodeDisconnect(reason) {
+        var w = new Buf();
+        w.writeUnsignedByte(OP.DISCONNECT);
+        w.writeString(reason || '');
+        return w.getArray();
+    }
+
+    function encodeChat(msg) {
+        var w = new Buf();
+        w.writeUnsignedByte(OP.CHAT);
+        w.writeString(msg || '');
+        return w.getArray();
+    }
+
+    /** MoveDatapacket 0x1E: id mundial (jugador local = 0) + pos*100. */
+    function encodeMove(entityWorldId, x, y) {
+        var w = new Buf();
+        w.writeUnsignedByte(OP.MOVE);
+        w.writeUnsignedShort(entityWorldId & 0xFFFF);
+        w.writeUnsignedShort(Math.round(x * 100) & 0xFFFF);
+        w.writeUnsignedShort(Math.round(y * 100) & 0xFFFF);
+        return w.getArray();
+    }
+
+    /** InteractDatapacket 0x18: tipo de clic + coords de mundo + id de entidad. */
+    function encodeInteract(clickType, x, y, entityWorldId) {
+        var w = new Buf();
+        w.writeUnsignedByte(OP.INTERACT);
+        w.writeUnsignedByte(clickType);
+        w.writeUnsignedShort(x & 0xFFFF);
+        w.writeUnsignedShort(y & 0xFFFF);
+        w.writeUnsignedShort((entityWorldId || 0) & 0xFFFF);
+        return w.getArray();
+    }
+
+    /** SetItemHandDatapacket 0x22 (ushort según ProtocolLib). */
+    function encodeSetItemHand(index) {
+        var w = new Buf();
+        w.writeUnsignedByte(OP.SET_ITEM_HAND);
+        w.writeUnsignedShort(index & 0xFFFF);
+        return w.getArray();
+    }
+
+    /** SetPauseDatapacket 0x1C. */
+    function encodeSetPause(paused) {
+        var w = new Buf();
+        w.writeUnsignedByte(OP.SET_PAUSE);
+        w.writeBoolean(!!paused);
+        return w.getArray();
+    }
+
+    /**
+     * UIDatapacket 0x1F (respuesta del cliente). resp: el objeto que emite
+     * el UIFrame del motor:
+     *   { type: 1, positive: bool }                              (Modal)
+     *   { type: 2, button: str }                                 (Simple)
+     *   { type: 3, checks: [{options:[str]}], inputs: [{text, value}],
+     *     button: str }                                          (Custom)
+     */
+    function encodeUIResponse(resp) {
+        var w = new Buf();
+        w.writeUnsignedByte(OP.UI);
+        var t = resp.type;
+        if (t === 1) {
+            w.writeUnsignedByte(0x01);
+            w.writeBoolean(!!resp.positive);
+        } else if (t === 2) {
+            w.writeUnsignedByte(0x02);
+            w.writeString(resp.button || '');
+        } else {
+            w.writeUnsignedByte(0x03);
+            var checks = resp.checks || [], inputs = resp.inputs || [], i, j;
+            w.writeUnsignedByte(checks.length);
+            for (i = 0; i < checks.length; i++) {
+                var opts = checks[i].options || [];
+                w.writeUnsignedByte(opts.length);
+                for (j = 0; j < opts.length; j++) { w.writeString(opts[j]); }
+            }
+            w.writeUnsignedByte(inputs.length);
+            for (i = 0; i < inputs.length; i++) {
+                w.writeString(inputs[i].text || '');
+                w.writeString(inputs[i].value || '');
+            }
+            w.writeString(resp.button || '');
+        }
+        return w.getArray();
+    }
+
+    /* ============ Decodificación ligera (sniffing servidor -> cliente) ============
+     * El motor RetroDual2D aplica los paquetes completos vía
+     * parseServerPacket(); esta capa solo extrae lo que el CLIENTE WEB
+     * necesita por sí mismo: opcode, desconexión (motivo) y pings. */
+
+    /** Devuelve { op:number, reason?:string } (reason solo en DISCONNECT). */
+    function sniffServerPacket(bytes) {
+        try {
+            var r = new Buf(bytes);
+            var op = r.readUnsignedByte();
+            var out = { op: op };
+            if (op === OP.DISCONNECT) {
+                out.reason = r.readString();
+            }
+            return out;
+        } catch (e) {
+            return { op: -1 };
+        }
+    }
+
+    /** Decodifica DisconnectDatapacket completo (opcode ya consumido). */
+    function decodeDisconnectPayload(bytes) {
+        try {
+            var r = new Buf(bytes);
+            r.readUnsignedByte();
+            return r.readString();
+        } catch (e) {
+            return '';
+        }
+    }
+
+    CCAW.proto = {
+        OP: OP,
+        PLATFORM: PLATFORM,
+        PROTOCOL_VERSION: PROTOCOL_VERSION,
+        langToShort: langToShort,
+        encodeLogin: encodeLogin,
+        encodePing: encodePing,
+        encodeDone: encodeDone,
+        encodeDisconnect: encodeDisconnect,
+        encodeChat: encodeChat,
+        encodeMove: encodeMove,
+        encodeInteract: encodeInteract,
+        encodeSetItemHand: encodeSetItemHand,
+        encodeSetPause: encodeSetPause,
+        encodeUIResponse: encodeUIResponse,
+        sniffServerPacket: sniffServerPacket,
+        decodeDisconnectPayload: decodeDisconnectPayload
+    };
+})(this);
+
+/* 06-auth.js — Cliente de la API de autenticación binaria
+ * (CreadorCraft-Adventure-Auth, alojada en Render):
+ *
+ *   POST /wakeup      -> 1 byte 0x00, se IGNORA la respuesta (despertar
+ *                        el servicio gratuito de Render; puede dar error).
+ *   POST /login       -> cuerpo: código de 6 bytes (el que envía el bot de
+ *                        Discord). Respuesta: [u8 nombreLen][nombre][32B
+ *                        MasterToken].
+ *   POST /get-ticket  -> cuerpo: [32B MasterToken][u8 ipLen][IP del servidor
+ *                        de juego sin protocolo]. Respuesta: ticket de 6
+ *                        bytes (válida ~10s: se pide justo antes de conectar).
+ */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+
+    function CCAAuth(base) {
+        this.base = base || (CCAW.config && CCAW.config.authBase) ||
+                    'https://creadorcraft-adventure-auth.onrender.com';
+        this.lastWake = 0;
+    }
+
+    /** POST /wakeup. Siempre "tiene éxito": los errores se ignoran. */
+    CCAAuth.prototype.wakeup = function () {
+        var self = this;
+        var now = Date.now();
+        /* Anti-spam de cortesía: máximo 1 wakeUp cada 60s en esta sesión. */
+        if (now - this.lastWake < 60000) { return; }
+        this.lastWake = now;
+        try {
+            CCAW.http.post(this.base + '/wakeup', [0x00], function (res) {
+                /* Se ignora si fue correcta o error (servicio gratuito). */
+            });
+        } catch (e) { /* ignorado a propósito */ }
+    };
+
+    /**
+     * POST /login con el código de 6 bytes.
+     * cb({ ok:boolean, username?:string, token?:Array, error?:string })
+     */
+    CCAAuth.prototype.login = function (code6, cb) {
+        try {
+            CCAW.http.post(this.base + '/login', code6, function (res) {
+                if (!res.ok || !res.bytes || res.bytes.length < 1) {
+                    cb({ ok: false, error: 'http' });
+                    return;
+                }
+                try {
+                    var r = new CCAW.CCABuf(res.bytes);
+                    var nameLen = r.readUnsignedByte();
+                    var name = '';
+                    if (nameLen > 0) { name = r.readString(); }
+                    var token = r.readBytes(32);
+                    cb({ ok: true, username: name, token: token });
+                } catch (e) {
+                    cb({ ok: false, error: 'bad-response' });
+                }
+            });
+        } catch (e) {
+            cb({ ok: false, error: String(e) });
+        }
+    };
+
+    /**
+     * POST /get-ticket.
+     * cb({ ok:boolean, ticket?:Array, error?:string })
+     * Reintenta automáticamente hasta 3 veces (Render puede tardar en
+     * despertar) esperando 4s entre intentos.
+     */
+    CCAAuth.prototype.getTicket = function (masterToken, serverIp, cb, attempt) {
+        var self = this;
+        attempt = attempt || 0;
+        var w = new CCAW.CCABuf();
+        w.writeBytes(masterToken);
+        var ipBytes = CCAW.CCABuf.utf8Encode(String(serverIp || ''));
+        w.writeUnsignedByte(ipBytes.length);
+        w.writeBytes(ipBytes);
+        try {
+            CCAW.http.post(this.base + '/get-ticket', w.getArray(), function (res) {
+                if (res.ok && res.bytes && res.bytes.length === 6) {
+                    cb({ ok: true, ticket: res.bytes });
+                    return;
+                }
+                if (res.status === 401) {
+                    /* MasterToken invencible/expirado: no reintentar. */
+                    cb({ ok: false, error: 'unauthorized' });
+                    return;
+                }
+                if (attempt < 2) {
+                    window.setTimeout(function () {
+                        self.getTicket(masterToken, serverIp, cb, attempt + 1);
+                    }, 4000);
+                } else {
+                    cb({ ok: false, error: 'http' });
+                }
+            });
+        } catch (e) {
+            cb({ ok: false, error: String(e) });
+        }
+    };
+
+    /** Extrae host[:puerto] de una URL ws/wss sin protocolo ni ruta. */
+    CCAAuth.prototype.hostFromUrl = function (url) {
+        var s = String(url || '');
+        s = s.replace('wss://', '').replace('ws://', '');
+        if (s.indexOf('wss://') === 0 || s.indexOf('ws://') === 0) { s = s.substring(5); }
+        var cut = s.length;
+        if (s.indexOf('/') >= 0) { cut = s.indexOf('/'); }
+        if (s.indexOf('?') >= 0 && s.indexOf('?') < cut) { cut = s.indexOf('?'); }
+        s = s.substring(0, cut);
+        /* Quitar el puerto salvo IPv6 con corchetes. */
+        if (s.indexOf(']') >= 0) {
+            var close = s.indexOf(']');
+            if (s.indexOf(':', close) >= 0) { s = s.substring(0, s.indexOf(':', close)); }
+        } else if (s.indexOf(':') >= 0) {
+            s = s.substring(0, s.indexOf(':'));
+        }
+        return s;
+    };
+
+    CCAW.auth = new CCAAuth();
+})(this);
+
+/* 07-store.js — Persistencia con cadena de fallbacks:
+ *   base de datos local / IndexedDB (si existe)
+ *     -> localStorage
+ *       -> sessionStorage / cookies
+ *         -> memoria
+ *
+ * API: Store.init(cb), Store.get(key, cb), Store.set(key, value),
+ *      Store.remove(key). Los valores siempre son strings.
+ * La memoria es la fuente de verdad de la sesión: cada nivel inferior
+ * se alimenta de ella, y el nivel activo la hidrata al iniciar.
+ */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+
+    var KEYS = ['settings', 'account', 'firstRun', 'servers'];
+
+    function CCAStore() {
+        this.memory = {};
+        this.tier = 'none';
+        this.db = null;
+        this._idb = null;
+    }
+
+    CCAStore.prototype._idbFactory = function () {
+        if (this._idb !== null) { return this._idb; }
+        this._idb = window.indexedDB || window.webkitIndexedDB || window.mozIndexedDB ||
+                    window.oIndexedDB || window.msIndexedDB || false;
+        return this._idb;
+    };
+
+    CCAStore.prototype._ls = function () {
+        try {
+            var ls = window.localStorage;
+            if (!ls) { return null; }
+            /* Safari privado lanza al acceder: probamos escribir. */
+            var k = '__cca_probe__';
+            ls.setItem(k, '1');
+            ls.removeItem(k);
+            return ls;
+        } catch (e) { return null; }
+    };
+
+    CCAStore.prototype._ss = function () {
+        try {
+            var ss = window.sessionStorage;
+            if (!ss) { return null; }
+            var k = '__cca_probe__';
+            ss.setItem(k, '1');
+            ss.removeItem(k);
+            return ss;
+        } catch (e) { return null; }
+    };
+
+    /* ---------- cookies (respaldo clásico) ---------- */
+    CCAStore.prototype._cookieSet = function (name, value) {
+        try {
+            window.document.cookie = name + '=' + encodeURIComponent(value) +
+                '; path=/; max-age=' + (60 * 60 * 24 * 365);
+        } catch (e) { /* ignorado */ }
+    };
+    CCAStore.prototype._cookieGet = function (name) {
+        try {
+            var doc = window.document;
+            if (!doc || !doc.cookie) { return null; }
+            var parts = doc.cookie.split(';');
+            var i, p, n;
+            for (i = 0; i < parts.length; i++) {
+                p = parts[i];
+                n = p.indexOf('=');
+                if (n > 0 && p.substring(0, n).replace(/^\s+/, '') === name) {
+                    return decodeURIComponent(p.substring(n + 1));
+                }
+            }
+        } catch (e) { /* ignorado */ }
+        return null;
+    };
+    CCAStore.prototype._cookieDel = function (name) {
+        try {
+            window.document.cookie = name + '=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+        } catch (e) { /* ignorado */ }
+    };
+
+    /* ---------- init: elige el mejor nivel disponible ---------- */
+    CCAStore.prototype.init = function (cb) {
+        var self = this;
+        var idb = this._idbFactory();
+        if (idb) {
+            var done = false;
+            var timer = window.setTimeout(function () {
+                if (done) { return; }
+                done = true;
+                self._initFallback(cb);
+            }, 500);
+            try {
+                var req = idb.open('ccaweb', 1);
+                req.onupgradeneeded = function () {
+                    try { req.result.createObjectStore('kv'); } catch (e) { /* ya existe */ }
+                };
+                req.onsuccess = function () {
+                    if (done) {
+                        /* El temporizador ya cayó a un fallback: cerramos. */
+                        try { req.result.close(); } catch (e) { }
+                        return;
+                    }
+                    done = true;
+                    window.clearTimeout(timer);
+                    self.db = req.result;
+                    self.tier = 'indexeddb';
+                    self._loadFromIDB(function () {
+                        if (typeof cb === 'function') { cb(true); }
+                    });
+                };
+                req.onerror = function () {
+                    if (done) { return; }
+                    done = true;
+                    window.clearTimeout(timer);
+                    self._initFallback(cb);
+                };
+                req.onblocked = function () {
+                    /* otra pestaña bloquea la versión: seguimos con fallback */
+                    if (done) { return; }
+                    done = true;
+                    window.clearTimeout(timer);
+                    self._initFallback(cb);
+                };
+            } catch (e) {
+                if (!done) {
+                    done = true;
+                    window.clearTimeout(timer);
+                    self._initFallback(cb);
+                }
+            }
+            return;
+        }
+        this._initFallback(cb);
+    };
+
+    CCAStore.prototype._initFallback = function (cb) {
+        var ls = this._ls();
+        if (ls) {
+            this.tier = 'localstorage';
+            this._lsRef = ls;
+        } else if (this._ss()) {
+            this.tier = 'sessionstorage';
+            this._ssRef = this._ss();
+        } else if (window.document && window.document.cookie !== undefined) {
+            this.tier = 'cookies';
+        } else {
+            this.tier = 'memory';
+        }
+        this._hydrate(cb);
+    };
+
+    /** Carga los valores conocidos en memoria desde el nivel activo. */
+    CCAStore.prototype._hydrate = function (cb) {
+        var i, key, val;
+        for (i = 0; i < KEYS.length; i++) {
+            key = 'cca.web.' + KEYS[i];
+            if (this.tier === 'localstorage') {
+                try { val = this._lsRef.getItem(key); } catch (e) { val = null; }
+            } else if (this.tier === 'sessionstorage') {
+                try { val = this._ssRef.getItem(key); } catch (e) { val = null; }
+            } else if (this.tier === 'cookies') {
+                val = this._cookieGet(key);
+            } else {
+                val = null;
+            }
+            if (val !== null && val !== undefined && val !== '') {
+                this.memory[key] = val;
+            }
+        }
+        if (typeof cb === 'function') { cb(true); }
+    };
+
+    CCAStore.prototype._loadFromIDB = function (cb) {
+        var self = this, pending = KEYS.length;
+        if (pending === 0) { if (cb) { cb(true); } return; }
+        var i;
+        for (i = 0; i < KEYS.length; i++) {
+            (function (key) {
+                try {
+                    var tx = self.db.transaction('kv', 'readonly');
+                    var store = tx.objectStore('kv');
+                    var req = store.get(key);
+                    req.onsuccess = function () {
+                        if (req.result !== null && req.result !== undefined) {
+                            self.memory['cca.web.' + key] = String(req.result);
+                        }
+                        pending--;
+                        if (pending === 0 && cb) { cb(true); }
+                    };
+                    req.onerror = function () {
+                        pending--;
+                        if (pending === 0 && cb) { cb(true); }
+                    };
+                } catch (e) {
+                    pending--;
+                    if (pending === 0 && cb) { cb(true); }
+                }
+            })(KEYS[i]);
+        }
+    };
+
+    /* ---------- API pública ---------- */
+
+    CCAStore.prototype.get = function (key, cb) {
+        var full = 'cca.web.' + key;
+        var val = this.memory[full];
+        if (val === undefined) { val = null; }
+        if (typeof cb === 'function') { cb(val); }
+        return val;
+    };
+
+    CCAStore.prototype.set = function (key, value) {
+        var full = 'cca.web.' + key;
+        var str = String(value === undefined || value === null ? '' : value);
+        this.memory[full] = str;
+        var i;
+        if (this.tier === 'indexeddb' && this.db) {
+            try {
+                var tx = this.db.transaction('kv', 'readwrite');
+                tx.objectStore('kv').put(str, key);
+            } catch (e) { /* la memoria ya lo tiene */ }
+        } else if (this.tier === 'localstorage') {
+            try { this._lsRef.setItem(full, str); } catch (e) { /* cuota */ }
+        } else if (this.tier === 'sessionstorage') {
+            try { this._ssRef.setItem(full, str); } catch (e) { /* cuota */ }
+            this._cookieSet(full, str);
+        } else if (this.tier === 'cookies') {
+            this._cookieSet(full, str);
+        }
+    };
+
+    CCAStore.prototype.remove = function (key) {
+        var full = 'cca.web.' + key;
+        delete this.memory[full];
+        if (this.tier === 'indexeddb' && this.db) {
+            try {
+                var tx = this.db.transaction('kv', 'readwrite');
+                tx.objectStore('kv').delete(key);
+            } catch (e) { }
+        } else if (this.tier === 'localstorage') {
+            try { this._lsRef.removeItem(full); } catch (e) { }
+        } else if (this.tier === 'sessionstorage') {
+            try { this._ssRef.removeItem(full); } catch (e) { }
+            this._cookieDel(full);
+        } else if (this.tier === 'cookies') {
+            this._cookieDel(full);
+        }
+    };
+
+    CCAW.store = new CCAStore();
+})(this);
+
+/* 08-audio.js — Audio del cliente web:
+ *
+ *  - Clic de UI (assets/audio/click.ogg): SOLO en controles de interfaz
+ *    (inicio, configuración, cuenta, servidores, pausa, chat y UIs abiertas
+ *    por el servidor). NUNCA en acciones de juego como mover al personaje.
+ *  - Música del menú (assets/audio/menu.ogg): instrumental medieval épica
+ *    con fade-in de bajo a alto.
+ *  - Los .ogg aún no existen en el repositorio: el respaldo es SILENCIOSO
+ *    y seguro (nunca rompe la UI).
+ *  - Autoplay: sin trucos. Si el navegador lo bloquea (fuera de PWA/WebApp),
+ *    el audio arranca en el primer botón que pulse el usuario.
+ */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+    var on = CCAW.compat.on;
+
+    function CCAAudio() {
+        this.enabled = true;          /* música habilitada en ajustes */
+        this.unlocked = false;
+        this.menuAudio = null;
+        this.menuFading = false;
+        this._musicWanted = false;
+        this._fadeTimer = null;
+        this._pendingRetry = false;
+    }
+
+    CCAAudio.prototype._makeAudio = function (src, loop) {
+        var a;
+        try {
+            if (typeof window.Audio === 'function') {
+                a = new window.Audio('');
+            } else {
+                a = window.document.createElement('audio');
+            }
+            if (!a) { return null; }
+            a.src = src;
+            a.loop = !!loop;
+            a.preload = 'auto';
+        } catch (e) {
+            return null;
+        }
+        return a;
+    };
+
+    /** Silencia cualquier error de reproducción (resguardo .ogg ausente). */
+    CCAAudio.prototype._silence = function (a) {
+        if (!a) { return; }
+        a.onerror = function () { a._ccaw_dead = true; };
+        try {
+            if (typeof a.addEventListener === 'function') {
+                a.addEventListener('error', function () { a._ccaw_dead = true; }, false);
+            }
+        } catch (e) { /* IE antiguo */ }
+    };
+
+    /** Desbloqueo en el primer gesto del usuario (sin trucos anti-autoplay). */
+    CCAAudio.prototype.initUnlock = function () {
+        var self = this;
+        function unlock() {
+            if (self.unlocked) { return; }
+            self.unlocked = true;
+            on(window.document, 'mousedown', unlock);  /* removibles en navegadores modernos */
+            if (self._pendingRetry && self._musicWanted) {
+                self._pendingRetry = false;
+                self.startMenuMusic();
+            }
+        }
+        on(window.document, 'mousedown', unlock);
+        on(window.document, 'touchstart', unlock);
+        on(window.document, 'keydown', unlock);
+    };
+
+    /* ---------- Clic de UI ---------- */
+    CCAAudio.prototype.playClick = function () {
+        if (!this._clickAudio) {
+            var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
+            this._clickAudio = this._makeAudio(base + '/audio/click.ogg', false);
+            this._silence(this._clickAudio);
+            /* volumen moderado */
+            try { this._clickAudio.volume = 0.5; } catch (e) { }
+        }
+        var a = this._clickAudio;
+        if (!a || a._ccaw_dead) { return; }
+        try {
+            if (a.readyState >= 2 || a._ccaw_loaded) {
+                a.currentTime = 0;
+                var p = a.play();
+                if (p && typeof p['catch'] === 'function') { p['catch'](function () { }); }
+            } else {
+                var once = function () {
+                    a._ccaw_loaded = true;
+                    try {
+                        var p2 = a.play();
+                        if (p2 && typeof p2['catch'] === 'function') { p2['catch'](function () { }); }
+                    } catch (e) { /* ignorado */ }
+                    if (typeof a.removeEventListener === 'function') {
+                        a.removeEventListener('canplay', once, false);
+                    }
+                };
+                if (typeof a.addEventListener === 'function') {
+                    a.addEventListener('canplay', once, false);
+                } else if (typeof a.attachEvent === 'function') {
+                    a.attachEvent('oncanplay', once);
+                }
+                var p3 = a.play();
+                if (p3 && typeof p3['catch'] === 'function') { p3['catch'](function () { }); }
+            }
+        } catch (e) { /* sin audio disponible: silencio seguro */ }
+    };
+
+    /* ---------- Música del menú ---------- */
+    CCAAudio.prototype.startMenuMusic = function () {
+        var self = this;
+        this._musicWanted = true;
+        if (!this.enabled) { return; }
+        if (this.menuFading) { return; }
+        if (!this.menuAudio) {
+            var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
+            this.menuAudio = this._makeAudio(base + '/audio/menu.ogg', true);
+            this._silence(this.menuAudio);
+        }
+        var a = this.menuAudio;
+        if (!a || a._ccaw_dead) { return; }
+        try {
+            a.volume = 0.0;
+            var p = a.play();
+            if (p && typeof p.then === 'function') {
+                p.then(function () { self._fadeIn(); }, function () {
+                    /* Bloqueado por autoplay: reintentar tras el primer gesto. */
+                    self._pendingRetry = true;
+                });
+            } else {
+                /* Navegador antiguo: si no arrancó, quedará pendiente. */
+                window.setTimeout(function () {
+                    if (a.paused || a.ended) { self._pendingRetry = true; }
+                    else { self._fadeIn(); }
+                }, 250);
+            }
+        } catch (e) { /* silencio seguro */ }
+    };
+
+    /** Fade-in de bajo a alto (~5s, pasos de 120ms). */
+    CCAAudio.prototype._fadeIn = function () {
+        var self = this, a = this.menuAudio;
+        if (!a || this._fadeTimer) { return; }
+        var vol = 0.0, target = 0.65;
+        this._fadeTimer = window.setInterval(function () {
+            if (!self._musicWanted) {
+                window.clearInterval(self._fadeTimer);
+                self._fadeTimer = null;
+                return;
+            }
+            vol += target / 42; /* ~5s a 120ms */
+            if (vol >= target) { vol = target; }
+            try { a.volume = vol; } catch (e) { }
+            if (vol >= target) {
+                window.clearInterval(self._fadeTimer);
+                self._fadeTimer = null;
+            }
+        }, 120);
+    };
+
+    /** Detiene la música del menú con un fundido suave. */
+    CCAAudio.prototype.stopMenuMusic = function () {
+        var self = this, a = this.menuAudio;
+        this._musicWanted = false;
+        this._pendingRetry = false;
+        if (this._fadeTimer) {
+            window.clearInterval(this._fadeTimer);
+            this._fadeTimer = null;
+        }
+        if (!a || this.menuFading) { return; }
+        this.menuFading = true;
+        var vol;
+        try { vol = a.volume; } catch (e) { vol = 0; }
+        if (typeof vol !== 'number' || isNaN(vol)) { vol = 0.65; }
+        var timer = window.setInterval(function () {
+            vol -= 0.08;
+            if (vol <= 0 || a._ccaw_dead) {
+                window.clearInterval(timer);
+                try { a.pause(); } catch (e) { }
+                try { a.currentTime = 0; } catch (e) { }
+                self.menuFading = false;
+                return;
+            }
+            try { a.volume = vol; } catch (e) { }
+        }, 90);
+    };
+
+    CCAW.audio = new CCAAudio();
+})(this);
+
+/* 09-theme.js — Tema medieval derivado de assets/icon.png + colores
+ * personalizables (marco y botones).
+ *
+ * Paleta base (muestreada de icon.png, presentada con estética medieval):
+ *   - Cubo azul profundo #2E35B8 -> foco/enlaces (acento frío)
+ *   - Pasto del icono #A8D84A    -> verde heráldico atenuado #4E7A2E
+ *   - Rojo del arcoíris #D8322A  -> rojo heráldico #C1352D
+ *   - Sombra del texto #101010   -> fondo pergamino nocturno #16110B
+ *   - Contorno verde #22E020    -> dorado viejo #C9A227 (contraste medieval)
+ *   - Teal del Cubo #3FD9C0     -> jade para detalles
+ *
+ * La personalización usa <input type="color"> con respaldo ES3:
+ * muestras predefinidas + entrada hexadecimal (#RRGGBB).
+ */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+
+    var DEFAULTS = {
+        frame: '#6B4E2E',    /* roble curado */
+        button: '#3A2B18',  /* madera oscura */
+        ent: 'red'          /* Entertainment: rojo heráldico */
+    };
+
+    /* Muestras medievales predefinidas (respaldo sin input type=color). */
+    var SWATCHES = [
+        '#6B4E2E', '#3A2B18', '#241B10', '#8A6A3A',
+        '#C9A227', '#4E7A2E', '#2E35B8', '#C1352D',
+        '#3FD9C0', '#7A5A3A', '#5A4632', '#A8823A'
+    ];
+
+    var ENT_COLORS = {
+        red: '#C1352D',
+        green: '#2FA84F'
+    };
+
+    function CCATheme() {
+        this.settings = {
+            frame: DEFAULTS.frame,
+            button: DEFAULTS.button,
+            ent: DEFAULTS.ent,
+            music: true
+        };
+        this.colorInputSupported = false;
+    }
+
+    CCATheme.prototype.init = function (stored) {
+        /* ¿Soporta input type=color? (detección ES3) */
+        var probe = window.document.createElement('input');
+        var supported = false;
+        try {
+            probe.setAttribute('type', 'color');
+            supported = (probe.type === 'color');
+        } catch (e) {
+            supported = false;
+        }
+        this.colorInputSupported = supported;
+
+        /* Restaurar ajustes guardados ("clave:valor clave:valor ..."). */
+        if (stored) {
+            var i, parts = stored.split(' ');
+            for (i = 0; i < parts.length; i++) {
+                var kv = parts[i].split(':');
+                if (kv.length === 2 && this._valid(kv[0])) {
+                    this.settings[kv[0]] = this._sanitize(kv[0], kv[1]);
+                }
+            }
+        }
+        this.apply();
+    };
+
+    CCATheme.prototype._valid = function (k) {
+        return k === 'frame' || k === 'button' || k === 'ent' || k === 'music';
+    };
+
+    CCATheme.prototype._sanitize = function (k, v) {
+        if (k === 'ent') { return v === 'green' ? 'green' : 'red'; }
+        if (k === 'music') { return v === 'false' ? false : true; }
+        return this.validHex(v) ? this.normalizeHex(v) : DEFAULTS[k];
+    };
+
+    CCATheme.prototype.validHex = function (s) {
+        if (typeof s !== 'string') { return false; }
+        if (s.charAt(0) === '#') { s = s.substring(1); }
+        if (s.length !== 6) { return false; }
+        var i, c;
+        for (i = 0; i < 6; i++) {
+            c = s.charAt(i).toLowerCase();
+            if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) { return false; }
+        }
+        return true;
+    };
+
+    CCATheme.prototype.normalizeHex = function (s) {
+        if (s.charAt(0) !== '#') { s = '#' + s; }
+        return s.toLowerCase();
+    };
+
+    /** Oscurece un color hex (para fondos de panel derivados del marco). */
+    CCATheme.prototype.darken = function (hex, amount) {
+        var r = parseInt(hex.substring(1, 3), 16);
+        var g = parseInt(hex.substring(3, 5), 16);
+        var b = parseInt(hex.substring(5, 7), 16);
+        r = Math.max(0, Math.round(r * (1 - amount)));
+        g = Math.max(0, Math.round(g * (1 - amount)));
+        b = Math.max(0, Math.round(b * (1 - amount)));
+        return '#' + this._pad(r) + this._pad(g) + this._pad(b);
+    };
+
+    /** Aclara un color hex (para bordes internos). */
+    CCATheme.prototype.lighten = function (hex, amount) {
+        var r = parseInt(hex.substring(1, 3), 16);
+        var g = parseInt(hex.substring(3, 5), 16);
+        var b = parseInt(hex.substring(5, 7), 16);
+        r = Math.min(255, Math.round(r + (255 - r) * amount));
+        g = Math.min(255, Math.round(g + (255 - g) * amount));
+        b = Math.min(255, Math.round(b + (255 - b) * amount));
+        return '#' + this._pad(r) + this._pad(g) + this._pad(b);
+    };
+
+    CCATheme.prototype._pad = function (n) {
+        var h = (n & 0xFF).toString(16);
+        return h.length < 2 ? '0' + h : h;
+    };
+
+    /** Contraste de texto (pergamino u oscuridad) según luminancia. */
+    CCATheme.prototype.textColorFor = function (hex) {
+        var r = parseInt(hex.substring(1, 3), 16);
+        var g = parseInt(hex.substring(3, 5), 16);
+        var b = parseInt(hex.substring(5, 7), 16);
+        var lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        return lum > 0.55 ? '#241B10' : '#EDE0C8';
+    };
+
+    /** Escribe el <style id="custom-theme"> con los colores activos. */
+    CCATheme.prototype.apply = function () {
+        var frame = this.settings.frame;
+        var button = this.settings.button;
+        var frameLight = this.lighten(frame, 0.25);
+        var frameDark = this.darken(frame, 0.45);
+        var textOnButton = this.textColorFor(button);
+        var ent = document.getElementById('entertainment');
+        if (ent) {
+            ent.style.color = ENT_COLORS[this.settings.ent] || ENT_COLORS.red;
+        }
+        var css =
+            '.cc-btn { background-color: ' + button + ' !important; border-color: ' + frame + ' !important; color: ' + textOnButton + ' !important; }\n' +
+            '.cc-btn.cc-btn-danger { color: #F0C8B8 !important; }\n' +
+            '.cc-frame { border-color: ' + frame + ' !important; }\n' +
+            '.cc-frame:before, .cc-frame:after { border-color: ' + frameLight + ' !important; }\n' +
+            '.cc-input, .cc-select { border-color: ' + frame + ' !important; }\n' +
+            '.cc-label { color: ' + frameLight + ' !important; }\n' +
+            '.cc-panel-title { color: ' + frameLight + ' !important; }\n' +
+            '.server-entry { border-color: ' + frameDark + ' !important; background-color: ' + frameDark + ' !important; }\n' +
+            '#btn-fullscreen { border-color: ' + frameLight + ' !important; }\n' +
+            '.load-stage.active .stage-mark { border-color: ' + frameLight + ' !important; }';
+        this._writeStyle(css);
+        this.persist();
+    };
+
+    /** Restablece y limpia los estilos dinámicos. */
+    CCATheme.prototype.reset = function () {
+        this.settings.frame = DEFAULTS.frame;
+        this.settings.button = DEFAULTS.button;
+        this.settings.ent = DEFAULTS.ent;
+        this._writeStyle('');
+        var ent = document.getElementById('entertainment');
+        if (ent) { ent.style.color = ENT_COLORS.red; }
+        this.persist();
+    };
+
+    CCATheme.prototype._writeStyle = function (css) {
+        var el = document.getElementById('custom-theme');
+        if (!el) { return; }
+        try {
+            if (el.styleSheet) {
+                el.styleSheet.cssText = css;      /* IE antiguo */
+            } else if (typeof el.textContent === 'string') {
+                el.textContent = css;
+            } else {
+                el.appendChild(document.createTextNode(css));
+            }
+        } catch (e) { /* sin estilos dinámicos: la paleta base del CSS queda */ }
+    };
+
+    CCATheme.prototype.persist = function () {
+        var s = this.settings;
+        var value = 'frame:' + s.frame + ' button:' + s.button +
+                    ' ent:' + s.ent + ' music:' + (s.music ? 'true' : 'false');
+        CCAW.store.set('settings', value);
+    };
+
+    /** Serializa/deserializa la cuenta: "usuario\x01tokenHex". */
+    CCATheme.prototype.tokenToHex = function (bytes) {
+        var out = '', i;
+        for (i = 0; i < bytes.length; i++) { out += this._pad(bytes[i]); }
+        return out;
+    };
+    CCATheme.prototype.hexToToken = function (hex) {
+        var out = [], i;
+        for (i = 0; i + 1 < hex.length; i += 2) {
+            out.push(parseInt(hex.substring(i, i + 2), 16));
+        }
+        return out;
+    };
+
+    CCAW.theme = new CCATheme();
+    CCAW.SWATCHES = SWATCHES;
+})(this);
+
+/* 10-ui.js — Interfaz local del cliente web:
+ *   - Gestor de pantallas y navegación.
+ *   - Splash "Creadores Program Entertainment" (fadeIn del logo, flip de
+ *     "Entertainment" con respaldo sin 3D, expansión y fadeOut).
+ *   - Menú principal (Jugar / Configuración / Cuenta), submenú Jugar
+ *     (2 opciones), ajustes, cuenta y gestor de servidores.
+ *   - Modal genérico, guarda de orientación horizontal y botón
+ *     condicional de pantalla completa.
+ * Todo funciona aunque el motor RetroDual2D falle (desacoplamiento total).
+ */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+    var on = CCAW.compat.on;
+    var off = CCAW.compat.off;
+    var preventDefault = CCAW.compat.preventDefault;
+
+    function $(id) { return window.document.getElementById(id); }
+
+    function CCAUI() {
+        this.currentScreen = 'screen-splash';
+        this.splashDone = false;
+        this._animTimers = [];
+        this._swatchTarget = 'frame';
+        this._modalCb = null;
+        this._fsPoll = null;
+        this._orPoll = null;
+        this.account = { username: null, token: null };
+        this.servers = [];
+    }
+
+    CCAUI.prototype.str = function (key) {
+        var s = (CCAW.config && CCAW.config.strings) || {};
+        return s[key] !== undefined ? s[key] : key;
+    };
+
+    /* ================= Utilidades DOM ================= */
+
+    CCAUI.prototype.show = function (id) {
+        var screens = ['screen-splash', 'screen-boot', 'screen-menu', 'screen-play',
+                       'screen-settings', 'screen-account', 'screen-servers',
+                       'screen-gameload', 'screen-game'];
+        var i;
+        for (i = 0; i < screens.length; i++) {
+            var el = $(screens[i]);
+            if (el) {
+                if (screens[i] === id) { el.className = 'screen visible'; }
+                else { el.className = 'screen'; }
+            }
+        }
+        this.currentScreen = id;
+        /* Música del menú: activa en pantallas de menú, apagada en juego. */
+        if (id === 'screen-game' || id === 'screen-gameload') {
+            CCAW.audio.stopMenuMusic();
+        } else if (this.splashDone) {
+            CCAW.audio.startMenuMusic();
+        }
+    };
+
+    /** Botón medieval con clic de UI incorporado. */
+    CCAUI.prototype.bindBtn = function (id, fn) {
+        var el = typeof id === 'string' ? $(id) : id;
+        if (!el) { return; }
+        var self = this;
+        on(el, 'click', function (ev) {
+            preventDefault(ev);
+            CCAW.audio.playClick();
+            fn.call(self, el);
+        });
+    };
+
+    /* ================= Animación JS (2009-safe) ================= */
+
+    CCAUI.prototype._setOpacity = function (el, v) {
+        try {
+            el.style.opacity = String(v);
+            if (typeof el.style.filter === 'string' || el.filters) {
+                try { el.style.filter = 'alpha(opacity=' + Math.round(v * 100) + ')'; } catch (e) { }
+            }
+        } catch (e) { }
+    };
+
+    CCAUI.prototype._setTransform = function (el, value) {
+        try {
+            var s = el.style;
+            if (typeof s.webkitTransform === 'string') { s.webkitTransform = value; }
+            if (typeof s.MozTransform === 'string') { s.MozTransform = value; }
+            if (typeof s.OTransform === 'string') { s.OTransform = value; }
+            if (typeof s.msTransform === 'string') { s.msTransform = value; }
+            if (typeof s.transform === 'string') { s.transform = value; }
+        } catch (e) { }
+    };
+
+    CCAUI.prototype._has3D = function () {
+        var probe = window.document.createElement('div');
+        var s = probe.style;
+        return typeof s.webkitPerspective === 'string' ||
+               typeof s.MozPerspective === 'string' ||
+               typeof s.OPerspective === 'string' ||
+               typeof s.perspective === 'string';
+    };
+
+    /** Animación genérica por pasos: props = {opacity:[desde,hasta], rotateX:[..]} */
+    CCAUI.prototype.animate = function (el, props, ms, cb) {
+        var self = this;
+        var steps = Math.max(6, Math.round(ms / 30));
+        var step = 0;
+        var names = [], i = 0;
+        for (var k in props) {
+            if (props.hasOwnProperty(k)) { names.push(k); }
+        }
+        var timer = window.setInterval(function () {
+            var t = step / steps;
+            for (i = 0; i < names.length; i++) {
+                var name = names[i];
+                var from = props[name][0], to = props[name][1];
+                var val = from + (to - from) * t;
+                if (name === 'opacity') {
+                    self._setOpacity(el, val);
+                } else if (name === 'rotateX') {
+                    self._setTransform(el, 'rotateX(' + val + 'deg)');
+                } else if (name === 'scale') {
+                    self._setTransform(el, 'scale(' + val + ')');
+                } else if (name === 'letterSpacing') {
+                    try { el.style.letterSpacing = val + 'px'; } catch (e) { }
+                } else if (name === 'fontSize') {
+                    try { el.style.fontSize = val + 'px'; } catch (e) { }
+                }
+            }
+            step++;
+            if (step > steps) {
+                window.clearInterval(timer);
+                if (typeof cb === 'function') { cb(); }
+            }
+        }, ms / steps);
+        this._animTimers.push(timer);
+        return timer;
+    };
+
+    CCAUI.prototype._clearAnims = function () {
+        var i;
+        for (i = 0; i < this._animTimers.length; i++) {
+            window.clearInterval(this._animTimers[i]);
+        }
+        this._animTimers = [];
+    };
+
+    /* ================= Splash ================= */
+
+    CCAUI.prototype.playSplash = function () {
+        var self = this;
+        var splash = $('screen-splash');
+        var logo = splash ? splash.getElementsByTagName('img')[0] : null;
+        var ent = $('entertainment');
+        var inner = null;
+        var wrap = splash ? splash.getElementsByTagName('div') : [];
+        if (wrap.length > 0) { inner = wrap[0]; }
+
+        if (!splash) { this._afterSplash(); return; }
+
+        /* Estado inicial: logo invisible. */
+        this._setOpacity(splash, 1);
+        if (logo) { this._setOpacity(logo, 0); }
+        if (ent) { this._setOpacity(ent, 0); ent.style.visibility = 'hidden'; }
+
+        function skip(ev) {
+            preventDefault(ev);
+            self._finishSplash();
+        }
+        on(splash, 'click', skip);
+
+        var t = this;
+        /* Fase 0: fadeIn del logotipo completo de Creadores Program. */
+        if (logo) {
+            t.animate(logo, { opacity: [0, 1] }, 1100, function () {
+                /* Fase 1: "Entertainment" con flip (respaldo: fade simple). */
+                if (!ent) { t._holdSplash(); return; }
+                ent.style.visibility = 'visible';
+                if (t._has3D()) {
+                    t._setTransform(ent, 'rotateX(90deg)');
+                    t.animate(ent, { opacity: [0, 1], rotateX: [90, 0] }, 850, function () {
+                        /* Fase 2: expansión. */
+                        t.animate(ent, { scale: [1, 1.45], letterSpacing: [4, 12] }, 620, function () {
+                            t._holdSplash();
+                        });
+                    });
+                } else {
+                    /* Navegador de 2009 sin flip 3D: entrada por opacidad y tamaño. */
+                    t.animate(ent, { opacity: [0, 1], fontSize: [30, 40] }, 850, function () {
+                        t.animate(ent, { letterSpacing: [4, 12] }, 620, function () {
+                            t._holdSplash();
+                        });
+                    });
+                }
+            });
+        } else {
+            t._holdSplash();
+        }
+    };
+
+    CCAUI.prototype._holdSplash = function () {
+        var t = this;
+        window.setTimeout(function () {
+            if (!t.splashDone) { t._finishSplash(); }
+        }, 1100);
+    };
+
+    CCAUI.prototype._finishSplash = function () {
+        if (this.splashDone) { return; }
+        this.splashDone = true;
+        this._clearAnims();
+        var t = this;
+        var splash = $('screen-splash');
+        /* Fase 3: fadeOut del splash. */
+        this.animate(splash, { opacity: [1, 0] }, 700, function () {
+            t.show('screen-boot');
+            t._setOpacity(splash, 1);
+            t.runBoot();
+        });
+    };
+
+    /* ================= Pantalla de carga inicial ================= */
+
+    CCAUI.prototype.runBoot = function () {
+        var self = this;
+        var dots = $('boot-dots');
+        var count = 0;
+        var timer = window.setInterval(function () {
+            if (!dots) { window.clearInterval(timer); return; }
+            count = (count + 1) % 4;
+            var s = '';
+            var i;
+            for (i = 0; i < count; i++) { s += '.'; }
+            if (typeof dots.textContent === 'string') { dots.textContent = s; }
+            else { dots.innerHTML = s; }
+        }, 420);
+        this._animTimers.push(timer);
+        window.setTimeout(function () {
+            window.clearInterval(timer);
+            self.show('screen-menu');
+            CCAW.audio.startMenuMusic();
+            self._maybeFirstRun();
+        }, 1800);
+    };
+
+    /* ================= Primer inicio ================= */
+
+    CCAUI.prototype._maybeFirstRun = function () {
+        var self = this;
+        CCAW.store.get('firstRun', function (val) {
+            if (val !== null) { return; }
+            CCAW.store.set('firstRun', '1');
+            self.modal(self.str('first.title'), self.str('first.text'), [
+                { label: self.str('first.action'), primary: true, fn: function () {
+                    self.show('screen-account');
+                } },
+                { label: self.str('first.later'), fn: null }
+            ]);
+        });
+    };
+
+    /* ================= Modal genérico ================= */
+
+    CCAUI.prototype.modal = function (title, text, buttons) {
+        var layer = $('modal-layer');
+        if (!layer) { return; }
+        var t = $('modal-title'), x = $('modal-text'), btns = $('modal-buttons');
+        if (t && typeof t.textContent === 'string') { t.textContent = title; }
+        else if (t) { t.innerHTML = title; }
+        if (x && typeof x.textContent === 'string') { x.textContent = text; }
+        else if (x) { x.innerHTML = text; }
+        /* Limpia botones previos */
+        while (btns.firstChild) { btns.removeChild(btns.firstChild); }
+        var i, self = this;
+        for (i = 0; i < buttons.length; i++) {
+            (function (btn) {
+                var el = window.document.createElement('div');
+                el.className = 'cc-btn cc-btn-small' + (btn.primary ? ' cc-btn-primary' : '');
+                if (typeof el.textContent === 'string') { el.textContent = btn.label; }
+                else { el.innerHTML = btn.label; }
+                on(el, 'click', function (ev) {
+                    preventDefault(ev);
+                    CCAW.audio.playClick();
+                    self.closeModal();
+                    if (typeof btn.fn === 'function') { btn.fn(); }
+                });
+                btns.appendChild(el);
+            })(buttons[i]);
+        }
+        layer.className = 'visible';
+    };
+
+    CCAUI.prototype.closeModal = function () {
+        var layer = $('modal-layer');
+        if (layer) { layer.className = ''; }
+    };
+
+    /* ================= Ajustes ================= */
+
+    CCAUI.prototype._syncSettingsUI = function () {
+        var s = CCAW.theme.settings;
+        var f = $('color-frame'), b = $('color-button');
+        var hf = $('hex-frame'), hb = $('hex-button');
+        if (f && this._colorInputsOk(f)) { f.value = s.frame; }
+        if (b && this._colorInputsOk(b)) { b.value = s.button; }
+        if (hf) { hf.value = s.frame; }
+        if (hb) { hb.value = s.button; }
+        var btnMusic = $('btn-music-toggle');
+        if (btnMusic) {
+            var v = s.music ? this.str('settings.on') : this.str('settings.off');
+            if (typeof btnMusic.textContent === 'string') { btnMusic.textContent = v; }
+            else { btnMusic.innerHTML = v; }
+        }
+    };
+
+    CCAUI.prototype._colorInputsOk = function () {
+        return CCAW.theme.colorInputSupported;
+    };
+
+    CCAUI.prototype._buildSwatches = function () {
+        var holder = $('swatches');
+        if (!holder) { return; }
+        while (holder.firstChild) { holder.removeChild(holder.firstChild); }
+        var self = this;
+        var list = CCAW.SWATCHES || [];
+        var i;
+        for (i = 0; i < list.length; i++) {
+            (function (color) {
+                var sw = window.document.createElement('div');
+                sw.className = 'cc-swatch';
+                sw.style.backgroundColor = color;
+                sw.setAttribute('title', color);
+                on(sw, 'click', function () {
+                    CCAW.audio.playClick();
+                    self.applyColor(self._swatchTarget, color);
+                });
+                holder.appendChild(sw);
+            })(list[i]);
+        }
+    };
+
+    /** Aplica un color al objetivo (frame|button) y persiste. */
+    CCAUI.prototype.applyColor = function (target, hex) {
+        var theme = CCAW.theme;
+        if (!theme.validHex(hex)) { return false; }
+        hex = theme.normalizeHex(hex);
+        theme.settings[target] = hex;
+        theme.apply();
+        this._syncSettingsUI();
+        return true;
+    };
+
+    CCAUI.prototype._bindSettings = function () {
+        var self = this;
+        var f = $('color-frame'), b = $('color-button');
+        var hf = $('hex-frame'), hb = $('hex-button');
+
+        /* Objetivo de las muestras: el último campo enfocado. */
+        on(hf, 'focus', function () { self._swatchTarget = 'frame'; });
+        on(hb, 'focus', function () { self._swatchTarget = 'button'; });
+        on(f, 'click', function () { self._swatchTarget = 'frame'; });
+        on(b, 'click', function () { self._swatchTarget = 'button'; });
+
+        /* input type=color (nativos modernos). */
+        if (CCAW.theme.colorInputSupported) {
+            on(f, 'change', function () {
+                if (f.value) { self.applyColor('frame', f.value); }
+            });
+            on(b, 'change', function () {
+                if (b.value) { self.applyColor('button', b.value); }
+            });
+        } else {
+            /* Sin soporte: se ocultan los pickers y quedan muestras + hex. */
+            if (f) { f.style.display = 'none'; }
+            if (b) { b.style.display = 'none'; }
+        }
+
+        /* Respaldo ES3: entrada hexadecimal. */
+        this.bindBtn('btn-hex-frame', function () {
+            if (!this.applyColor('frame', (hf ? hf.value : '') || '')) {
+                this.modal(this.str('modal.error'), this.str('servers.invalid'), [
+                    { label: this.str('common.accept'), primary: true, fn: null }
+                ]);
+            }
+        });
+        this.bindBtn('btn-hex-button', function () {
+            if (!this.applyColor('button', (hb ? hb.value : '') || '')) {
+                this.modal(this.str('modal.error'), this.str('servers.invalid'), [
+                    { label: this.str('common.accept'), primary: true, fn: null }
+                ]);
+            }
+        });
+
+        this.bindBtn('btn-ent-red', function () {
+            CCAW.theme.settings.ent = 'red';
+            CCAW.theme.apply();
+        });
+        this.bindBtn('btn-ent-green', function () {
+            CCAW.theme.settings.ent = 'green';
+            CCAW.theme.apply();
+        });
+
+        this.bindBtn('btn-music-toggle', function () {
+            CCAW.theme.settings.music = !CCAW.theme.settings.music;
+            CCAW.audio.enabled = CCAW.theme.settings.music;
+            CCAW.theme.persist();
+            if (!CCAW.theme.settings.music) {
+                CCAW.audio.stopMenuMusic();
+            } else {
+                CCAW.audio.startMenuMusic();
+            }
+            this._syncSettingsUI();
+        });
+
+        this.bindBtn('btn-settings-reset', function () {
+            CCAW.theme.reset();
+            this._syncSettingsUI();
+            this.modal(this.str('settings.title'), this.str('settings.resetDone'), [
+                { label: this.str('common.accept'), primary: true, fn: null }
+            ]);
+        });
+    };
+
+    /* ================= Cuenta ================= */
+
+    CCAUI.prototype._syncAccountUI = function () {
+        var status = $('account-status');
+        var loginZone = $('account-login-zone');
+        var logoutZone = $('account-logout-zone');
+        var loggedIn = !!(this.account.username && this.account.token);
+        if (status) {
+            var v = loggedIn ? (this.str('account.loggedAs') + ' ' + this.account.username) :
+                               this.str('account.notLogged');
+            if (typeof status.textContent === 'string') { status.textContent = v; }
+            else { status.innerHTML = v; }
+        }
+        if (loginZone) { loginZone.style.display = loggedIn ? 'none' : 'block'; }
+        if (logoutZone) { logoutZone.style.display = loggedIn ? 'block' : 'none'; }
+    };
+
+    /** Parsea el código de 6 bytes: decimales "12,34,..." o 12 hex. */
+    CCAUI.prototype.parseCode = function (raw) {
+        var s = String(raw || '').replace(/\s+/g, '');
+        var out = [], i;
+        if (s.indexOf(',') >= 0) {
+            var parts = s.split(',');
+            if (parts.length !== 6) { return null; }
+            for (i = 0; i < 6; i++) {
+                var n = parseInt(parts[i], 10);
+                if (isNaN(n) || n < 0 || n > 255) { return null; }
+                out.push(n);
+            }
+            return out;
+        }
+        if (s.charAt(0) === '[' && s.charAt(s.length - 1) === ']') {
+            s = s.substring(1, s.length - 1).replace(/\s+/g, '');
+            if (s.indexOf(',') >= 0) { return this.parseCode(s); }
+        }
+        if (s.length === 12) {
+            for (i = 0; i < 12; i += 2) {
+                var b = parseInt(s.substring(i, i + 2), 16);
+                if (isNaN(b) || b < 0 || b > 255) { return null; }
+                out.push(b);
+            }
+            return out;
+        }
+        return null;
+    };
+
+    CCAUI.prototype._bindAccount = function () {
+        var self = this;
+        var input = $('account-code');
+
+        this.bindBtn('btn-account-login', function () {
+            var code = self.parseCode(input ? input.value : '');
+            if (!code) {
+                self.modal(self.str('modal.error'), self.str('account.codeInvalid'), [
+                    { label: self.str('common.accept'), primary: true, fn: null }
+                ]);
+                return;
+            }
+            /* WakeUp al abrir la interfaz de inicio de sesión (API doc). */
+            CCAW.auth.wakeup();
+            CCAW.auth.login(code, function (res) {
+                if (res.ok && res.token && res.token.length === 32) {
+                    self.account.username = res.username;
+                    self.account.token = res.token;
+                    CCAW.store.set('account',
+                        (res.username || '') + '\x01' + CCAW.theme.tokenToHex(res.token));
+                    self._syncAccountUI();
+                    self.modal(self.str('account.title'),
+                        self.str('account.loginOk').replace('%s', res.username || ''), [
+                        { label: self.str('common.accept'), primary: true, fn: null }
+                    ]);
+                } else if (res.error === 'unauthorized' || res.error === 'http') {
+                    /* 401 = código incorrecto; fallo de red = netFail. */
+                    self.modal(self.str('modal.error'), self.str('account.loginFail'), [
+                        { label: self.str('common.accept'), primary: true, fn: null }
+                    ]);
+                } else {
+                    self.modal(self.str('modal.error'), self.str('account.netFail'), [
+                        { label: self.str('common.accept'), primary: true, fn: null }
+                    ]);
+                }
+            });
+        });
+
+        this.bindBtn('btn-account-logout', function () {
+            self.account.username = null;
+            self.account.token = null;
+            CCAW.store.remove('account');
+            self._syncAccountUI();
+            self.modal(self.str('account.title'), self.str('account.logoutOk'), [
+                { label: self.str('common.accept'), primary: true, fn: null }
+            ]);
+        });
+
+        on(input, 'keydown', function (ev) {
+            var k = ev && (ev.keyCode || ev.which);
+            if (k === 13) {
+                preventDefault(ev);
+                var btn = $('btn-account-login');
+                if (btn) {
+                    if (typeof btn.click === 'function') { btn.click(); }
+                    else if (typeof btn.onclick === 'function') { btn.onclick(); }
+                }
+            }
+        });
+    };
+
+    /* ================= Servidores ================= */
+
+    CCAUI.prototype._loadServers = function (cb) {
+        var self = this;
+        CCAW.store.get('servers', function (val) {
+            self.servers = [];
+            if (val) {
+                var entries = val.split('\x02');
+                var i, parts;
+                for (i = 0; i < entries.length; i++) {
+                    if (!entries[i]) { continue; }
+                    parts = entries[i].split('\x01');
+                    if (parts.length >= 2) {
+                        self.servers.push({
+                            name: parts[0],
+                            addr: parts[1],
+                            added: parts[2] || ''
+                        });
+                    }
+                }
+            }
+            if (typeof cb === 'function') { cb(self.servers); }
+        });
+    };
+
+    CCAUI.prototype._saveServers = function () {
+        var out = [], i;
+        for (i = 0; i < this.servers.length; i++) {
+            out.push(this._cleanName(this.servers[i].name) + '\x01' +
+                     this._cleanName(this.servers[i].addr) + '\x01' +
+                     (this.servers[i].added || ''));
+        }
+        CCAW.store.set('servers', out.join('\x02'));
+    };
+
+    CCAUI.prototype._cleanName = function (s) {
+        return String(s || '').replace(/[\x01\x02]/g, '');
+    };
+
+    CCAUI.prototype._renderServers = function () {
+        var holder = $('servers-list');
+        if (!holder) { return; }
+        while (holder.firstChild) { holder.removeChild(holder.firstChild); }
+        var self = this;
+        var i;
+        if (this.servers.length === 0) {
+            var empty = window.document.createElement('div');
+            empty.className = 'cc-text';
+            var msg = this.str('servers.empty');
+            if (typeof empty.textContent === 'string') { empty.textContent = msg; }
+            else { empty.innerHTML = msg; }
+            holder.appendChild(empty);
+            return;
+        }
+        for (i = 0; i < this.servers.length; i++) {
+            (function (idx) {
+                var entry = self.servers[idx];
+                var box = window.document.createElement('div');
+                box.className = 'server-entry';
+
+                var name = window.document.createElement('div');
+                name.className = 'server-name';
+                if (typeof name.textContent === 'string') { name.textContent = entry.name; }
+                else { name.innerHTML = entry.name; }
+                var addr = window.document.createElement('div');
+                addr.className = 'server-addr';
+                if (typeof addr.textContent === 'string') { addr.textContent = entry.addr; }
+                else { addr.innerHTML = entry.addr; }
+                box.appendChild(name);
+                box.appendChild(addr);
+
+                var actions = window.document.createElement('div');
+                actions.className = 'server-actions';
+
+                function mkBtn(label, cls, fn) {
+                    var b = window.document.createElement('div');
+                    b.className = 'cc-btn cc-btn-small' + (cls ? ' ' + cls : '');
+                    if (typeof b.textContent === 'string') { b.textContent = label; }
+                    else { b.innerHTML = label; }
+                    on(b, 'click', function (ev) {
+                        preventDefault(ev);
+                        CCAW.audio.playClick();
+                        fn();
+                    });
+                    return b;
+                }
+
+                actions.appendChild(mkBtn(self.str('common.connect'), 'cc-btn-primary', function () {
+                    CCAW.game.enter(entry.addr, entry.name);
+                }));
+                actions.appendChild(mkBtn(self.str('common.edit'), '', function () {
+                    self._serverForm(idx);
+                }));
+                actions.appendChild(mkBtn(self.str('common.delete'), 'cc-btn-danger', function () {
+                    self.modal(self.str('servers.title'),
+                        self.str('servers.confirmDelete').replace('%s', entry.name), [
+                        { label: self.str('common.delete'), primary: true, fn: function () {
+                            self.servers.splice(idx, 1);
+                            self._saveServers();
+                            self._renderServers();
+                        } },
+                        { label: self.str('common.cancel'), fn: null }
+                    ]);
+                }));
+                box.appendChild(actions);
+                holder.appendChild(box);
+            })(i);
+        }
+    };
+
+    /** Formulario inline de añadir (idx === null) o editar (idx). */
+    CCAUI.prototype._serverForm = function (idx) {
+        var self = this;
+        var editing = typeof idx === 'number';
+        var holder = $('servers-list');
+        if (!holder) { return; }
+        while (holder.firstChild) { holder.removeChild(holder.firstChild); }
+
+        var frame = window.document.createElement('div');
+        frame.className = 'cc-frame';
+        var title = window.document.createElement('div');
+        title.className = 'cc-panel-title';
+        var t = editing ? this.str('servers.editTitle') : this.str('servers.addTitle');
+        if (typeof title.textContent === 'string') { title.textContent = t; }
+        else { title.innerHTML = t; }
+        frame.appendChild(title);
+
+        function addField(labelText, value) {
+            var l = window.document.createElement('div');
+            l.className = 'cc-label';
+            if (typeof l.textContent === 'string') { l.textContent = labelText; }
+            else { l.innerHTML = labelText; }
+            var input = window.document.createElement('input');
+            input.type = 'text';
+            input.className = 'cc-input';
+            input.value = value || '';
+            frame.appendChild(l);
+            frame.appendChild(input);
+            return input;
+        }
+        var nameInput = addField(this.str('servers.name'), editing ? this.servers[idx].name : '');
+        var addrInput = addField(this.str('servers.address'), editing ? this.servers[idx].addr : '');
+
+        var actions = window.document.createElement('div');
+        actions.style.textAlign = 'center';
+        actions.style.marginTop = '12px';
+        frame.appendChild(actions);
+
+        function mkBtn(label, primary, fn) {
+            var b = window.document.createElement('div');
+            b.className = 'cc-btn cc-btn-small' + (primary ? ' cc-btn-primary' : '');
+            if (typeof b.textContent === 'string') { b.textContent = label; }
+            else { b.innerHTML = label; }
+            on(b, 'click', function (ev) {
+                preventDefault(ev);
+                CCAW.audio.playClick();
+                fn();
+            });
+            actions.appendChild(b);
+            return b;
+        }
+
+        function validate() {
+            var name = self._cleanName(nameInput.value).replace(/^\s+|\s+$/g, '');
+            var addr = self._cleanName(addrInput.value).replace(/^\s+|\s+$/g, '');
+            if (!name || name.length > 32) { return null; }
+            var lower = addr.toLowerCase();
+            if (lower.indexOf('wss://') !== 0 && lower.indexOf('ws://') !== 0) { return null; }
+            if (addr.length < 8 || addr.length > 200) { return null; }
+            var host = addr.substring(lower.indexOf('://') + 3);
+            if (host.indexOf('/') > 0) { host = host.substring(0, host.indexOf('/')); }
+            if (!host || host.length < 3) { return null; }
+            return { name: name, addr: addr };
+        }
+
+        mkBtn(this.str('common.save'), true, function () {
+            var data = validate();
+            if (!data) {
+                self.modal(self.str('modal.error'), self.str('servers.invalid'), [
+                    { label: self.str('common.accept'), primary: true, fn: null }
+                ]);
+                return;
+            }
+            if (editing) {
+                self.servers[idx].name = data.name;
+                self.servers[idx].addr = data.addr;
+            } else {
+                self.servers.push({ name: data.name, addr: data.addr, added: String(Date.now()) });
+            }
+            self._saveServers();
+            self._renderServers();
+        });
+
+        mkBtn(this.str('common.cancel'), false, function () {
+            self._renderServers();
+        });
+
+        holder.appendChild(frame);
+    };
+
+    /* ================= Orientación horizontal ================= */
+
+    CCAUI.prototype._initOrientation = function () {
+        var self = this;
+        var guard = $('orientation-guard');
+        function check() {
+            var portrait = window.innerHeight > window.innerWidth;
+            /* Nunca bloquea durante el splash: el aviso se ve tras el menú. */
+            if (guard) {
+                if (portrait) { guard.className = 'visible'; }
+                else { guard.className = ''; }
+            }
+        }
+        on(window, 'resize', check);
+        this._orPoll = window.setInterval(check, 800);
+        check();
+    };
+
+    /* ================= Pantalla completa condicional ================= */
+
+    CCAUI.prototype._isFullscreen = function () {
+        var d = window.document;
+        return !!(d.fullscreenElement || d.webkitFullscreenElement ||
+                  d.mozFullScreenElement || d.msFullscreenElement ||
+                  (d.webkitIsFullScreen === true) || (d.mozFullScreen === true) ||
+                  (d.msFullscreenElement));
+    };
+
+    CCAUI.prototype._requestFullscreen = function () {
+        var el = window.document.documentElement;
+        var req = el.requestFullscreen || el.webkitRequestFullscreen ||
+                  el.mozRequestFullScreen || el.msRequestFullscreen ||
+                  (window.document.body && window.document.body.requestFullscreen);
+        try {
+            var r = req && req.call(el);
+            if (r && typeof r.then === 'function') {
+                var self = this;
+                r.then(function () {
+                    self._tryLockLandscape();
+                }, function () { });
+            } else {
+                this._tryLockLandscape();
+            }
+        } catch (e) { /* ignorado */ }
+        this._updateFullscreenBtn();
+    };
+
+    /** Bloqueo horizontal (solo permitido en pantalla completa). */
+    CCAUI.prototype._tryLockLandscape = function () {
+        try {
+            var so = window.screen && (window.screen.orientation ||
+                    window.screen.msOrientation || window.screen.mozOrientation);
+            if (so && typeof so.lock === 'function') {
+                var r = so.lock('landscape');
+                if (r && typeof r['catch'] === 'function') { r['catch'](function () { }); }
+            }
+        } catch (e) { /* ignorado: pantalla completa sigue funcionando */ }
+    };
+
+    CCAUI.prototype._updateFullscreenBtn = function () {
+        var btn = $('btn-fullscreen');
+        if (!btn) { return; }
+        if (this._isFullscreen()) {
+            btn.className = ''; /* oculto: ya está en pantalla completa */
+        } else {
+            btn.className = 'fs-visible';
+        }
+    };
+
+    CCAUI.prototype._initFullscreen = function () {
+        var self = this;
+        var btn = $('btn-fullscreen');
+        var d = window.document;
+        on(btn, 'click', function (ev) {
+            preventDefault(ev);
+            CCAW.audio.playClick();
+            self._requestFullscreen();
+        });
+        on(d, 'fullscreenchange', function () { self._updateFullscreenBtn(); });
+        on(d, 'webkitfullscreenchange', function () { self._updateFullscreenBtn(); });
+        on(d, 'mozfullscreenchange', function () { self._updateFullscreenBtn(); });
+        on(d, 'MSFullscreenChange', function () { self._updateFullscreenBtn(); });
+        /* Sondeo para navegadores sin eventos (PWA/WebApp incluida). */
+        this._fsPoll = window.setInterval(function () { self._updateFullscreenBtn(); }, 1000);
+        this._updateFullscreenBtn();
+    };
+
+    /* ================= Init ================= */
+
+    CCAUI.prototype.init = function () {
+        var self = this;
+
+        /* Cuenta guardada */
+        CCAW.store.get('account', function (val) {
+            if (val) {
+                var parts = val.split('\x01');
+                if (parts.length >= 2 && parts[1].length === 64) {
+                    self.account.username = parts[0] || '';
+                    self.account.token = CCAW.theme.hexToToken(parts[1]);
+                }
+            }
+        });
+
+        /* Música según ajustes. */
+        CCAW.audio.enabled = CCAW.theme.settings.music;
+
+        /* Splash + arranque */
+        this.show('screen-splash');
+        this.playSplash();
+
+        /* Navegación */
+        this.bindBtn('btn-menu-play', function () { this.show('screen-play'); });
+        this.bindBtn('btn-menu-settings', function () { this._syncSettingsUI(); this.show('screen-settings'); });
+        this.bindBtn('btn-menu-account', function () { this._syncAccountUI(); this.show('screen-account'); });
+
+        this.bindBtn('btn-play-back', function () { this.show('screen-menu'); });
+        this.bindBtn('btn-settings-back', function () { this.show('screen-menu'); });
+        this.bindBtn('btn-account-back', function () { this.show('screen-menu'); });
+        this.bindBtn('btn-servers-back', function () { this.show('screen-play'); });
+        this.bindBtn('btn-load-cancel', function () { CCAW.game.abort('cancel'); });
+
+        /* Submenú Jugar: 2 opciones (sin texto entre paréntesis). */
+        this.bindBtn('btn-play-official', function () {
+            var url = CCAW.config.officialServerUrl;
+            if (!url) {
+                /* CCASS (software de servidor) aún no publicado. */
+                this.modal(this.str('play.official'), this.str('official.soon'), [
+                    { label: this.str('common.accept'), primary: true, fn: null }
+                ]);
+                return;
+            }
+            CCAW.game.enter(url, 'CreadorCraft Adventure');
+        });
+        this.bindBtn('btn-play-community', function () {
+            this._loadServers(function () { self._renderServers(); });
+            this.show('screen-servers');
+        });
+
+        /* Ajustes / cuenta / servidores */
+        this._buildSwatches();
+        this._bindSettings();
+        this._bindAccount();
+        this.bindBtn('btn-servers-add', function () { this._serverForm(null); });
+        this._syncSettingsUI();
+        this._syncAccountUI();
+
+        /* Juego */
+        this.bindBtn('btn-game-exit', function () {
+            this.modal(this.str('game.exit'), this.str('game.confirmExit'), [
+                { label: this.str('common.yes'), primary: true, fn: function () {
+                    CCAW.game.abort('exit');
+                } },
+                { label: this.str('common.no'), fn: null }
+            ]);
+        });
+
+        /* Utilidades globales */
+        this._initOrientation();
+        this._initFullscreen();
+    };
+
+    CCAW.ui = new CCAUI();
+})(this);
+
+/* 11-game.js — Sesión de juego del cliente web.
+ *
+ * Flujo completo al entrar a un servidor:
+ *   1. WakeUp a la API (POST 0x00; resultado ignorado).
+ *   2. MasterToken guardado -> POST /get-ticket (ticket de 6 bytes, ~10s).
+ *   3. Conexión WebSocket (wss:// preferente) -> LoginDatapacket.
+ *   4. Etapas de carga: Conectando -> Generando terreno (LevelPacket)
+ *      -> Cargando recursos (AssetsPacket) -> ¡Entrando! (DonePacket).
+ *   5. Glue con el motor RetroDual2D, cargado BAJO DEMANDA y desacoplado:
+ *      si el motor falla, la UI local sigue siendo navegable.
+ *
+ * Keepalive: Ping cada 15s + watchdog de 120s sin datos (timeout).
+ */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+    var on = CCAW.compat.on;
+    var off = CCAW.compat.off;
+    var preventDefault = CCAW.compat.preventDefault;
+
+    function $(id) { return window.document.getElementById(id); }
+
+    function CCAGame() {
+        this.engine = null;        /* instancia RetroDual2DEngine (o null) */
+        this.engineLoading = false;
+        this.engineFailed = false;
+        this.inGame = false;
+        this.session = null;       /* { addr, name, ws, stage, gotLevel, gotAssets, doneSent } */
+        this._pingTimer = null;
+        this._stageTimers = [];
+        this._engineHandlers = [];
+        this._disconnectShown = false;
+    }
+
+    CCAGame.prototype.str = function (key) {
+        var s = (CCAW.config && CCAW.config.strings) || {};
+        return s[key] !== undefined ? s[key] : key;
+    };
+
+    /* ================= Etapas de carga ================= */
+
+    CCAGame.prototype._setStage = function (n) {
+        if (!this.session) { return; }
+        this.session.stage = n;
+        var i, el;
+        for (i = 1; i <= 4; i++) {
+            el = $('load-stage-' + i);
+            if (!el) { continue; }
+            el.className = 'load-stage' + (i < n ? ' done' : (i === n ? ' active' : ''));
+        }
+    };
+
+    /* ================= Motor (desacoplado) ================= */
+
+    /** Carga perezosa del motor via <script>. cb(ok:boolean). */
+    CCAGame.prototype._ensureEngine = function (cb) {
+        var self = this;
+        if (this.engineFailed) { if (cb) { cb(false); } return; }
+        if (window.RD2D && window.RetroDual2DEngine) {
+            if (cb) { cb(true); }
+            return;
+        }
+        if (this.engineLoading) { return; }
+        this.engineLoading = true;
+        var head = window.document.getElementsByTagName('head')[0] || window.document.body;
+        if (!head) { this.engineFailed = true; if (cb) { cb(false); } return; }
+        var done = false;
+        function finish(ok) {
+            if (done) { return; }
+            done = true;
+            self.engineLoading = false;
+            self.engineFailed = !ok;
+            if (cb) { cb(ok); }
+        }
+        var script = window.document.createElement('script');
+        script.type = 'text/javascript';
+        script.src = (CCAW.config && CCAW.config.engineScript) || 'js/retrodual2d.min.js';
+        on(script, 'load', function () {
+            finish(!!(window.RD2D && window.RetroDual2DEngine));
+        });
+        on(script, 'error', function () { finish(false); });
+        /* Red de seguridad para navegadores sin evento load/error. */
+        window.setTimeout(function () {
+            if (done) { return; }
+            finish(!!(window.RD2D && window.RetroDual2DEngine));
+        }, 8000);
+        head.appendChild(script);
+    };
+
+    /** Crea el motor y conecta los eventos de red (una sola vez por sesión). */
+    CCAGame.prototype._startEngine = function () {
+        var self = this;
+        var container = $('game-container');
+        if (!container) { return false; }
+        /* El contenedor debe estar limpio para la instancia actual. */
+        while (container.firstChild) { container.removeChild(container.firstChild); }
+        try {
+            this.engine = new window.RetroDual2DEngine('game-container');
+        } catch (e) {
+            this.engineFailed = true;
+            this.engine = null;
+            return false;
+        }
+        this._bindEngineEvents();
+        /* El bucle de ticks + render arranca con start(). */
+        this.engine.start();
+        return true;
+    };
+
+    CCAGame.prototype._bindEngineEvents = function () {
+        var self = this;
+        var eng = this.engine;
+        if (!eng) { return; }
+        var proto = CCAW.proto;
+
+        function send(bytes) {
+            if (self.session) {
+                CCAW.ws.send(bytes);
+            }
+        }
+
+        /* Movimiento propio: MoveDatapacket con id mundial 0 (jugador). */
+        this._engineHandlers.push(eng.on('selfMove', function (x, y) {
+            send(proto.encodeMove(0, x, y));
+        }));
+        /* Interacción (bloque o entidad, con oclusión aplicada por el motor). */
+        this._engineHandlers.push(eng.on('interact', function (t) {
+            send(proto.encodeInteract(t.clickType, t.x, t.y, t.entityWorldId));
+        }));
+        /* Chat. */
+        this._engineHandlers.push(eng.on('chatSend', function (text) {
+            send(proto.encodeChat(text));
+        }));
+        /* Pausa: enviar y sonido de clic (UI). */
+        this._engineHandlers.push(eng.on('pauseChanged', function (paused) {
+            send(proto.encodeSetPause(paused));
+            CCAW.audio.playClick();
+        }));
+        /* Respuestas de UI del servidor: clic de UI. */
+        this._engineHandlers.push(eng.on('uiResponse', function (resp) {
+            send(proto.encodeUIResponse(resp));
+        }));
+        /* Slot activo de la mano (ushort según ProtocolLib). */
+        this._engineHandlers.push(eng.on('requestSetItemHand', function (idx) {
+            send(proto.encodeSetItemHand(idx));
+        }));
+        /* Chat abierto con teclado: clic de UI (wrap desacoplado). */
+        var origToggle = eng.toggleChat;
+        if (typeof origToggle === 'function') {
+            eng.toggleChat = function () {
+                CCAW.audio.playClick();
+                return origToggle.apply(eng, arguments);
+            };
+        }
+        var origToggleInv = eng.toggleInventory;
+        if (typeof origToggleInv === 'function') {
+            eng.toggleInventory = function () {
+                CCAW.audio.playClick();
+                return origToggleInv.apply(eng, arguments);
+            };
+        }
+    };
+
+    /** Entrega un frame del servidor al motor (si existe). */
+    CCAGame.prototype._applyToEngine = function (bytes) {
+        if (this.engine && typeof this.engine.parseServerPacket === 'function') {
+            try {
+                this.engine.parseServerPacket(bytes);
+            } catch (e) {
+                if (CCAW.config && CCAW.config.debug && window.console) {
+                    window.console.log('CCA parse error: ' + e);
+                }
+            }
+        }
+    };
+
+    /* ================= Sesión ================= */
+
+    CCAGame.prototype.enter = function (addr, name) {
+        var self = this;
+        if (this.session) { this.abort('busy'); }
+
+        CCAW.audio.stopMenuMusic();
+        this.session = {
+            addr: addr,
+            name: name || addr,
+            ws: null,
+            stage: 1,
+            gotLevel: false,
+            gotAssets: false,
+            doneSent: false,
+            ticket: null
+        };
+        CCAW.ui.show('screen-gameload');
+        this._setStage(1);
+
+        /* 1) WakeUp: despertar la API gratuita (ignora resultado). */
+        CCAW.auth.wakeup();
+
+        /* 2) ¿Tenemos cuenta? */
+        var account = CCAW.ui.account;
+        if (!account.token || account.token.length !== 32) {
+            this._failWith(this.str('game.loginRequired'), function () {
+                CCAW.ui.show('screen-account');
+            });
+            return;
+        }
+
+        /* 3) Ticket de 6 bytes (válido ~10s: conectar justo después). */
+        var host = CCAW.auth.hostFromUrl(addr);
+        CCAW.auth.getTicket(account.token, host, function (res) {
+            if (!self.session) { return; } /* cancelado */
+            if (!res.ok || !res.ticket) {
+                self._failWith(self.str('game.ticketFail'), function () {
+                    CCAW.ui.show('screen-play');
+                });
+                return;
+            }
+            self.session.ticket = res.ticket;
+            self._connect();
+        });
+    };
+
+    CCAGame.prototype._connect = function () {
+        var self = this;
+        var session = this.session;
+        if (!session) { return; }
+
+        if (!CCAW.ws.isSupported()) {
+            this._failWith(this.str('game.wsUnsupported'), function () {
+                CCAW.ui.show('screen-play');
+            });
+            return;
+        }
+        if (!CCAW.ws.isBinarySupported()) {
+            this._failWith(this.str('game.binUnsupported'), function () {
+                CCAW.ui.show('screen-play');
+            });
+            return;
+        }
+
+        var started = CCAW.ws.connect(session.addr, {
+            onOpen: function () {
+                if (!self.session) { return; }
+                /* LoginDatapacket: plataforma WEB + idioma estático del build. */
+                var lang = (CCAW.config && CCAW.config.lang) || 'en';
+                CCAW.ws.send(CCAW.proto.encodeLogin(CCAW.proto.PLATFORM.WEB, lang, self.session.ticket));
+                CCAW.ws.startWatchdog(120000, function () {
+                    self._onDisconnected(self.str('game.timeout'), true);
+                });
+                self._startPingLoop();
+            },
+            onMessage: function (bytes) {
+                self._onServerFrame(bytes);
+            },
+            onClose: function (reason) {
+                self._onDisconnected(reason, false);
+            },
+            onError: function (msg) {
+                if (CCAW.config && CCAW.config.debug && window.console) {
+                    window.console.log('CCA ws error: ' + msg);
+                }
+            }
+        });
+        if (!started) {
+            this._failWith(this.str('game.wsUnsupported'), function () {
+                CCAW.ui.show('screen-play');
+            });
+        }
+    };
+
+    CCAGame.prototype._onServerFrame = function (bytes) {
+        var session = this.session;
+        if (!session) { return; }
+        CCAW.ws.notifyActivity();
+
+        var sniff = CCAW.proto.sniffServerPacket(bytes);
+        var op = sniff.op;
+
+        /* Ping entrante: se responde inmediatamente (heartbeat bidireccional). */
+        if (op === CCAW.proto.OP.PING) {
+            CCAW.ws.send(CCAW.proto.encodePing());
+            return;
+        }
+
+        /* Desconexión con motivo: mensaje limpio y vuelta al submenú. */
+        if (op === CCAW.proto.OP.DISCONNECT) {
+            var reason = sniff.reason || '';
+            this._onDisconnected(reason, false);
+            return;
+        }
+
+        /* UI abierta por el servidor: clic de UI. */
+        if (op === CCAW.proto.OP.UI) {
+            CCAW.audio.playClick();
+        }
+
+        /* Etapas de carga guiadas por el protocolo real. */
+        if (!session.gotLevel && op === CCAW.proto.OP.LEVEL) {
+            session.gotLevel = true;
+            if (!session.doneSent) { this._setStage(2); }
+        }
+        if (!session.gotAssets && op === CCAW.proto.OP.ASSETS) {
+            session.gotAssets = true;
+            if (!session.doneSent) { this._setStage(3); }
+        }
+
+        /* Entrega al motor (si ya está listo). */
+        if (this.inGame) {
+            this._applyToEngine(bytes);
+            return;
+        }
+
+        /* Buffers previos al arranque del motor (assets/level llegan rápido). */
+        if (!session.preBuffer) { session.preBuffer = []; }
+        session.preBuffer.push(bytes);
+
+        if (session.gotLevel && session.gotAssets && !session.doneSent) {
+            session.doneSent = true;
+            this._setStage(4);
+            var self = this;
+            /* Pequeña tregua para que el motor prepare texturas. */
+            this._stageTimers.push(window.setTimeout(function () {
+                CCAW.ws.send(CCAW.proto.encodeDone());
+                self._revealGame();
+            }, 700));
+        }
+    };
+
+    CCAGame.prototype._revealGame = function () {
+        var self = this;
+        var session = this.session;
+        if (!session) { return; }
+        this._ensureEngine(function (ok) {
+            if (!session) { return; } /* cancelado mientras cargaba */
+            if (!ok) {
+                self._failWith(self.str('game.engineMissing'), function () {
+                    CCAW.ui.show('screen-play');
+                });
+                return;
+            }
+            if (!self._startEngine()) {
+                self._failWith(self.str('game.engineMissing'), function () {
+                    CCAW.ui.show('screen-play');
+                });
+                return;
+            }
+            self.inGame = true;
+            CCAW.ui.show('screen-game');
+            /* Reproduce todo lo que llegó antes del arranque. */
+            if (session.preBuffer) {
+                var i;
+                for (i = 0; i < session.preBuffer.length; i++) {
+                    self._applyToEngine(session.preBuffer[i]);
+                }
+                session.preBuffer = null;
+            }
+        });
+    };
+
+    CCAGame.prototype._startPingLoop = function () {
+        var self = this;
+        this._stopPingLoop();
+        this._pingTimer = window.setInterval(function () {
+            if (!self.session || !CCAW.ws.isConnected()) {
+                self._stopPingLoop();
+                return;
+            }
+            CCAW.ws.send(CCAW.proto.encodePing());
+        }, 15000);
+    };
+    CCAGame.prototype._stopPingLoop = function () {
+        if (this._pingTimer) {
+            window.clearInterval(this._pingTimer);
+            this._pingTimer = null;
+        }
+    };
+
+    CCAGame.prototype._onDisconnected = function (reason, wasTimeout) {
+        if (!this.session) { return; }
+        this._cleanupSession();
+        var text = this.str('game.disconnected');
+        if (reason) { text += '\n' + reason; }
+        if (wasTimeout) { text = this.str('game.timeout'); }
+        var self = this;
+        this._failWith(text, function () {
+            CCAW.ui.show('screen-play');
+            self._maybeEngineMenu();
+        });
+    };
+
+    /** Tras salir del juego el menú sigue vivo aunque el motor haya fallado. */
+    CCAGame.prototype._maybeEngineMenu = function () { /* reservado para uso futuro */ };
+
+    CCAGame.prototype._cleanupSession = function () {
+        this._stopPingLoop();
+        var i;
+        for (i = 0; i < this._stageTimers.length; i++) {
+            window.clearTimeout(this._stageTimers[i]);
+        }
+        this._stageTimers = [];
+        if (this.session) {
+            this.session = null;
+        }
+        this.inGame = false;
+    };
+
+    /** Sale con desconexión limpia (aviso al servidor + cierre). */
+    CCAGame.prototype.abort = function (why) {
+        if (!this.session) { return; }
+        try {
+            if (CCAW.ws.isConnected()) {
+                CCAW.ws.send(CCAW.proto.encodeDisconnect('client-exit'));
+            }
+        } catch (e) { /* ignorado */ }
+        CCAW.ws.close('closed-by-user');
+        this._cleanupSession();
+        CCAW.audio.startMenuMusic();
+        CCAW.ui.show(why === 'exit' ? 'screen-menu' : 'screen-play');
+    };
+
+    /** Error de sesión con modal + callback de vuelta. */
+    CCAGame.prototype._failWith = function (text, after) {
+        var self = this;
+        CCAW.ws.close('error');
+        this._cleanupSession();
+        CCAW.ui.modal(this.str('modal.error'), text, [
+            { label: this.str('common.accept'), primary: true, fn: function () {
+                if (typeof after === 'function') { after(); }
+                CCAW.audio.startMenuMusic();
+            } }
+        ]);
+    };
+
+    CCAW.game = new CCAGame();
+})(this);
+
+/* 12-main.js — Arranque del cliente web (compatible con DOMContentLoaded
+ * de navegadores modernos y onload de navegadores ES3). */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+
+    function boot() {
+        if (CCAW._booted) { return; }
+        CCAW._booted = true;
+
+        CCAW.store.init(function () {
+            /* Los ajustes se aplican con el tema restaurado. */
+            CCAW.store.get('settings', function (val) {
+                CCAW.theme.init(val);
+                CCAW.audio.initUnlock();
+                CCAW.ui.init();
+            });
+        });
+    }
+
+    if (typeof window.document !== 'undefined') {
+        var dr = window.document.readyState;
+        if (dr === 'complete' || dr === 'interactive') {
+            window.setTimeout(boot, 0);
+        } else if (typeof window.addEventListener === 'function') {
+            window.addEventListener('DOMContentLoaded', boot, false);
+            window.addEventListener('load', boot, false);
+        } else if (typeof window.attachEvent === 'function') {
+            window.attachEvent('onload', boot);
+        }
+    }
+})(this);

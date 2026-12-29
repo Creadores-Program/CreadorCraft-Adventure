@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>CreadorCraft Adventure</title>
+<script>
+/* Redirección de raíz: idioma del navegador sin subetiquetas de país. */
+(function () {
+    var supported = ["en", "es", "pt", "it", "fr"];
+    var nav = "en";
+    try {
+        nav = (navigator.language || navigator.userLanguage ||
+               navigator.browserLanguage || navigator.systemLanguage || "en");
+    } catch (e) { nav = "en"; }
+    var lang = String(nav).toLowerCase();
+    var dash = lang.indexOf("-");
+    if (dash > 0) { lang = lang.substring(0, dash); }
+    var supportedIdx = -1, i;
+    for (i = 0; i < supported.length; i++) {
+        if (supported[i] === lang) { supportedIdx = i; break; }
+    }
+    if (supportedIdx < 0) { lang = "en"; }
+    try { window.location.replace(lang + "/"); }
+    catch (e) { window.location.href = lang + "/"; }
+})();
+</script>
+<meta http-equiv="refresh" content="0;url=en/">
+</head>
+<body>
+<div style="font-family: serif; color: #EDE0C8; background: #16110B; text-align: center; padding: 40px;">
+<a href="en/">English</a> &middot; <a href="es/">Espa&ntilde;ol</a> &middot; <a href="pt/">Portugu&ecirc;s</a> &middot; <a href="it/">Italiano</a> &middot; <a href="fr/">Fran&ccedil;ais</a>
+</div>
+</body>
+</html>

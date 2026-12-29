@@ -1,0 +1,26 @@
+{
+  "name": "CreadorCraft Adventure",
+  "short_name": "CreadorCraft",
+  "description": "Avventura sandbox medievale 2D con un ecosistema cooperativo vivo.",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#16110B",
+  "theme_color": "#1A140C",
+  "icons": [
+    {
+      "src": "../assets/icon.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../assets/icon.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

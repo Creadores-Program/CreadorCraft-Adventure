@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>CreadorCraft Adventure</title>
+<meta name="description" content="2D medieval sandbox adventure. Explore, build and survive with Max.">
+<meta name="theme-color" content="#1A140C">
+<link rel="icon" type="image/png" href="../assets/icon.png">
+<link rel="apple-touch-icon" href="../assets/icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+/* ============================================================
+ * CreadorCraft Adventure — Cliente Web
+ * Estilo "Libro Antiguo" medieval (CSS 2009: un solo dos puntos
+ * en pseudoelementos, prefijos de proveedor y respaldos sólidos).
+ *
+ * Paleta derivada de assets/icon.png con estética medieval:
+ *   - Marrones de roble curado (marcos)      #241B10 / #3A2B18
+ *   - Dorado viejo (acentos y bordes)       #C9A227 / #8A6A3A
+ *   - Pergamino (texto e interiores)        #EDE0C8
+ *   - Gris piedra (texto secundario)         #B8AE98
+ *   - Rojo heráldico (Entertainment/peligro)#C1352D
+ *   - Verde pradera (confirmación)          #4E7A2E
+ *   - Azul cubo profundo (foco/enlaces)      #2E35B8
+ * ============================================================ */
+html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background-color: #16110B; /* respaldo sólido 2009 */
+    overflow: hidden;
+    -webkit-text-size-adjust: 100%;
+}
+body {
+    font-family: "Book Antiqua", "Palatino Linotype", "Bookman Old Style", Palatino, Georgia, "Times New Roman", serif;
+    font-style: normal;
+    color: #EDE0C8;
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+body, table, td, div, span, p, a, h1, h2, h3, h4, input, select {
+    font-style: normal; /* Libro Antiguo: estrictamente sin cursiva */
+}
+a { color: #C9A227; text-decoration: none; }
+a:hover, a:active { color: #E8C84A; text-decoration: underline; }
+img { -ms-interpolation-mode: bicubic; }
+
+/* ---------- Fondo pergamino nocturno ---------- */
+#app {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: #16110B;
+    background: -webkit-gradient(linear, 0 0, 0 100%, from(#241B10), color-stop(0.55, #16110B), to(#0E0A06));
+    background: -webkit-linear-gradient(top, #241B10 0%, #16110B 55%, #0E0A06 100%);
+    background: -moz-linear-gradient(top, #241B10 0%, #16110B 55%, #0E0A06 100%);
+    background: -o-linear-gradient(top, #241B10 0%, #16110B 55%, #0E0A06 100%);
+    background: linear-gradient(to bottom, #241B10 0%, #16110B 55%, #0E0A06 100%);
+    overflow: hidden;
+}
+
+/* ---------- Pantallas ---------- */
+.screen {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: none;
+    zoom: 1; /* hasLayout para filtros de opacidad en IE antiguos */
+}
+.screen.visible { display: block; }
+
+/* ---------- Botones medievales ---------- */
+.cc-btn {
+    display: inline-block;
+    position: relative;
+    padding: 10px 26px;
+    margin: 6px 4px;
+    border: 3px solid #6B4E2E;
+    border-left-color: #8A6A3A;
+    border-top-color: #8A6A3A;
+    background: #3A2B18;
+    background: -webkit-gradient(linear, 0 0, 0 100%, from(#4A3821), to(#2E2213));
+    background: -webkit-linear-gradient(top, #4A3821, #2E2213);
+    background: -moz-linear-gradient(top, #4A3821, #2E2213);
+    background: -o-linear-gradient(top, #4A3821, #2E2213);
+    background: linear-gradient(to bottom, #4A3821, #2E2213);
+    color: #EDE0C8;
+    font-size: 20px;
+    line-height: 26px;
+    text-align: center;
+    cursor: pointer;
+    outline: none;
+    -webkit-border-radius: 6px;
+    -moz-border-radius: 6px;
+    border-radius: 6px;
+    -webkit-box-shadow: 0 2px 6px #000000;
+    -moz-box-shadow: 0 2px 6px #000000;
+    box-shadow: 0 2px 6px #000000;
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+}
+.cc-btn:hover, .cc-btn:focus {
+    border-color: #C9A227;
+    color: #FFF3D6;
+    -webkit-box-shadow: 0 0 10px rgba(201, 162, 39, 0.55), 0 2px 6px #000000;
+    -moz-box-shadow: 0 0 10px rgba(201, 162, 39, 0.55), 0 2px 6px #000000;
+    box-shadow: 0 0 10px rgba(201, 162, 39, 0.55), 0 2px 6px #000000;
+}
+.cc-btn:active, .cc-btn.pressed {
+    color: #C9A227;
+    -webkit-box-shadow: inset 0 2px 6px #000000;
+    -moz-box-shadow: inset 0 2px 6px #000000;
+    box-shadow: inset 0 2px 6px #000000;
+}
+.cc-btn.cc-btn-primary { border-width: 3px; }
+.cc-btn.cc-btn-small { padding: 5px 14px; font-size: 15px; line-height: 20px; }
+.cc-btn.cc-btn-danger { border-color: #8A3327; color: #F0C8B8; }
+
+/* ---------- Paneles / marcos ---------- */
+.cc-frame {
+    position: relative;
+    padding: 18px 26px;
+    border: 4px solid #6B4E2E;
+    background: #221A10;
+    background: rgba(34, 26, 16, 0.94);
+    -webkit-border-radius: 10px;
+    -moz-border-radius: 10px;
+    border-radius: 10px;
+    -webkit-box-shadow: 0 4px 18px #000000, inset 0 0 0 1px #3A2B18;
+    -moz-box-shadow: 0 4px 18px #000000, inset 0 0 0 1px #3A2B18;
+    box-shadow: 0 4px 18px #000000, inset 0 0 0 1px #3A2B18;
+}
+/* esquinas doradas del marco (pseudo-elementos de un solo dos puntos) */
+.cc-frame:before, .cc-frame:after {
+    content: "";
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    border: 2px solid #C9A227;
+    font-size: 0;
+    line-height: 0;
+}
+.cc-frame:before { top: -2px; left: -2px; border-right: none; border-bottom: none; }
+.cc-frame:after { bottom: -2px; right: -2px; border-left: none; border-top: none; }
+
+.cc-panel-title {
+    margin: 0 0 10px 0;
+    font-size: 24px;
+    font-weight: bold;
+    color: #C9A227;
+    letter-spacing: 1px;
+    text-shadow: #000000 1px 1px 0;
+    border-bottom: 1px solid #6B4E2E;
+    padding-bottom: 8px;
+}
+.cc-text { color: #B8AE98; font-size: 16px; line-height: 22px; }
+.cc-text-strong { color: #EDE0C8; }
+.cc-gold { color: #C9A227; }
+
+/* ---------- Splash Creadores Program ---------- */
+#screen-splash {
+    background: #050505;
+    background: -webkit-gradient(linear, 0 0, 0 100%, from(#0A0812), to(#050505));
+    background: -webkit-linear-gradient(top, #0A0812, #050505);
+    background: -moz-linear-gradient(top, #0A0812, #050505);
+    background: -o-linear-gradient(top, #0A0812, #050505);
+    background: linear-gradient(to bottom, #0A0812, #050505);
+    text-align: center;
+}
+.splash-wrap {
+    position: absolute;
+    top: 42%;
+    left: 50%;
+    width: 0;
+    height: 0;
+    zoom: 1;
+}
+.splash-inner {
+    position: absolute;
+    width: 560px;
+    left: -280px;
+    zoom: 1; /* hasLayout */
+}
+.splash-logo {
+    display: block;
+    margin: 0 auto;
+    width: 480px;
+    max-width: 480px;
+    height: auto; /* conserva la relación de aspecto */
+    border: 0;
+}
+#entertainment {
+    margin: 14px 0 0 0;
+    font-size: 40px;
+    font-weight: bold;
+    letter-spacing: 4px;
+    color: #C1352D; /* rojo heráldico (configurable) */
+    text-shadow: #000000 2px 2px 0, #7A1F1A -1px -1px 0;
+    visibility: hidden;
+    zoom: 1;
+}
+#splash-hint {
+    position: absolute;
+    bottom: 18px;
+    left: 0; right: 0;
+    text-align: center;
+    color: #6A6456;
+    font-size: 13px;
+}
+
+/* ---------- Pantalla de carga / menú ---------- */
+.title-img {
+    display: block;
+    margin: 0 auto 22px auto;
+    max-width: 70%;
+    width: 480px;
+    height: auto; /* conserva la relación de aspecto */
+    border: 0;
+}
+.center-col {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    overflow: auto;
+}
+.center-col-inner {
+    position: static;
+    display: table;
+    width: 100%;
+    height: 100%;
+}
+.center-col-cell {
+    display: table-cell;
+    vertical-align: middle;
+    text-align: center;
+    padding: 20px 10px;
+}
+#boot-text { font-size: 18px; color: #B8AE98; margin-top: 10px; }
+.menu-buttons { display: block; }
+#menu-version {
+    position: absolute;
+    bottom: 10px;
+    right: 14px;
+    color: #6A6456;
+    font-size: 12px;
+}
+
+/* ---------- Cabeceras con botón volver ---------- */
+.panel-topbar {
+    position: relative;
+    margin: 14px 0 0 0;
+    text-align: center;
+}
+.panel-topbar .cc-btn-back {
+    position: absolute;
+    top: 0;
+    left: 14px;
+}
+.panel-body {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 14px;
+}
+.menu-two .cc-btn { display: block; margin: 10px auto; min-width: 330px; }
+
+/* ---------- Formularios ---------- */
+.cc-input, .cc-select {
+    display: block;
+    width: 96%;
+    padding: 8px;
+    margin: 4px 0 10px 0;
+    border: 2px solid #6B4E2E;
+    background: #EDE0C8;
+    color: #241B10;
+    font-family: inherit;
+    font-size: 16px;
+    -webkit-border-radius: 4px;
+    -moz-border-radius: 4px;
+    border-radius: 4px;
+    -webkit-box-sizing: border-box;
+    -moz-box-sizing: border-box;
+    box-sizing: border-box;
+}
+.cc-input:focus, .cc-select:focus { border-color: #C9A227; outline: none; }
+.cc-label {
+    display: block;
+    text-align: left;
+    margin: 12px 0 2px 0;
+    color: #C9A227;
+    font-size: 15px;
+}
+.form-row { margin: 8px 0; text-align: left; }
+
+/* Selector de color ES3: input color + respaldo de muestras y hex */
+.cc-color-row { text-align: left; margin: 6px 0 14px 0; }
+.cc-color-cell {
+    display: inline-block;
+    vertical-align: middle;
+    zoom: 1;
+}
+.cc-color-input {
+    width: 64px;
+    height: 34px;
+    padding: 1px 2px;
+    border: 2px solid #6B4E2E;
+    background: #221A10;
+    cursor: pointer;
+}
+.cc-swatches { margin: 6px 0 0 0; }
+.cc-swatch {
+    display: inline-block;
+    width: 26px;
+    height: 26px;
+    margin: 2px 3px;
+    border: 2px solid #3A2B18;
+    cursor: pointer;
+    -webkit-border-radius: 3px;
+    -moz-border-radius: 3px;
+    border-radius: 3px;
+}
+.cc-swatch:hover { border-color: #C9A227; }
+.cc-hex {
+    width: 120px;
+    display: inline-block;
+    vertical-align: middle;
+    margin-left: 8px;
+}
+#ent-color-row .cc-btn { margin-left: 8px; }
+
+/* ---------- Cuenta ---------- */
+.account-row { text-align: left; margin: 8px 0; }
+#account-avatar {
+    display: inline-block;
+    vertical-align: middle;
+    width: 96px;
+    height: 96px;
+    margin-right: 14px;
+    border: 3px solid #6B4E2E;
+    background: #221A10;
+    -webkit-border-radius: 8px;
+    -moz-border-radius: 8px;
+    border-radius: 8px;
+}
+#account-avatar img { display: block; width: 96px; height: 96px; border: 0; }
+
+/* ---------- Servidores ---------- */
+.server-list { text-align: left; }
+.server-entry {
+    position: relative;
+    margin: 8px 0;
+    padding: 10px 12px;
+    border: 2px solid #3A2B18;
+    background: #241B10;
+    -webkit-border-radius: 6px;
+    -moz-border-radius: 6px;
+    border-radius: 6px;
+    zoom: 1;
+}
+.server-entry:hover { border-color: #C9A227; }
+.server-name { font-size: 18px; color: #EDE0C8; }
+.server-addr { font-size: 13px; color: #B8AE98; word-wrap: break-word; }
+.server-actions { margin-top: 6px; }
+.server-actions .cc-btn { margin: 2px 4px 2px 0; }
+
+/* ---------- Carga de servidor (4 etapas) ---------- */
+.load-stages { text-align: left; display: inline-block; margin-top: 8px; }
+.load-stage { margin: 10px 0; font-size: 20px; color: #6A6456; }
+.load-stage .stage-mark {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    margin-right: 12px;
+    border: 2px solid #6B4E2E;
+    background: #16110B;
+    vertical-align: middle;
+    zoom: 1;
+}
+.load-stage.active { color: #EDE0C8; }
+.load-stage.active .stage-mark { border-color: #C9A227; }
+.load-stage.done { color: #C9A227; }
+.load-stage.done .stage-mark {
+    border-color: #4E7A2E;
+    background: #4E7A2E;
+}
+
+/* ---------- Juego ---------- */
+#screen-game { background: #000000; }
+#game-container { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+#game-topbar {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    z-index: 40;
+}
+#btn-game-exit {
+    padding: 4px 12px;
+    font-size: 14px;
+    opacity: 0.75;
+}
+
+/* ---------- Botón de pantalla completa (condicional) ---------- */
+#btn-fullscreen {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    z-index: 90;
+    width: 26px;
+    height: 22px;
+    padding: 3px;
+    border: 2px solid rgba(201, 162, 39, 0.65);
+    border: 2px solid #6B4E2E; /* respaldo sólido */
+    background: rgba(34, 26, 16, 0.6);
+    background: #221A10;
+    cursor: pointer;
+    display: none; /* se muestra por JS solo si NO hay pantalla completa */
+}
+#btn-fullscreen.fs-visible { display: block; }
+/* icono de esquinas dibujado con CSS (independiente de fuentes) */
+#btn-fullscreen .fs-corner {
+    position: absolute;
+    width: 7px;
+    height: 7px;
+    border: 2px solid #C9A227;
+    font-size: 0; line-height: 0;
+}
+#btn-fullscreen .fs-tl { top: 3px; left: 3px; border-right: none; border-bottom: none; }
+#btn-fullscreen .fs-tr { top: 3px; right: 3px; border-left: none; border-bottom: none; }
+#btn-fullscreen .fs-bl { bottom: 3px; left: 3px; border-right: none; border-top: none; }
+#btn-fullscreen .fs-br { bottom: 3px; right: 3px; border-left: none; border-top: none; }
+
+/* ---------- Modal ---------- */
+#modal-layer {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 200;
+    display: none;
+    background: #000000;
+    background: rgba(0, 0, 0, 0.72);
+    text-align: center;
+}
+#modal-layer.visible { display: block; }
+#modal-box {
+    display: inline-block;
+    margin-top: 10%;
+    max-width: 480px;
+    text-align: left;
+    zoom: 1;
+}
+#modal-text { margin: 10px 0 4px 0; }
+
+/* ---------- Guarda de orientación (vertical bloqueado) ---------- */
+#orientation-guard {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 300;
+    display: none;
+    background: #16110B;
+    text-align: center;
+}
+#orientation-guard.visible { display: block; }
+.orientation-inner {
+    display: table;
+    width: 100%;
+    height: 100%;
+}
+.orientation-cell {
+    display: table-cell;
+    vertical-align: middle;
+    padding: 0 30px;
+}
+.orientation-phone {
+    display: inline-block;
+    width: 34px;
+    height: 60px;
+    margin: 0 auto 14px auto;
+    border: 3px solid #C9A227;
+    -webkit-border-radius: 6px;
+    -moz-border-radius: 6px;
+    border-radius: 6px;
+}
+@media (orientation: portrait) {
+    #orientation-guard { display: block; }
+}
+</style>
+<style id="custom-theme"></style>
+</head>
+<body>
+<div id="app">
+
+    <!-- Splash: Creadores Program Entertainment -->
+    <div id="screen-splash" class="screen visible">
+        <div class="splash-wrap">
+            <div class="splash-inner">
+                <img class="splash-logo" src="../assets/creadoresprogram.jpg" alt="Creadores Program">
+                <div id="entertainment">Entertainment</div>
+            </div>
+        </div>
+        <div id="splash-hint">Click to skip</div>
+    </div>
+
+    <!-- Carga inicial -->
+    <div id="screen-boot" class="screen">
+        <div class="center-col"><div class="center-col-inner"><div class="center-col-cell">
+            <img class="title-img" src="../assets/title.png" alt="CreadorCraft Adventure">
+            <div id="boot-text">Loading...</div>
+            <div id="boot-dots" class="cc-gold">...</div>
+        </div></div></div>
+    </div>
+
+    <!-- Menú principal: 3 opciones -->
+    <div id="screen-menu" class="screen">
+        <div class="center-col"><div class="center-col-inner"><div class="center-col-cell">
+            <img class="title-img" src="../assets/title.png" alt="CreadorCraft Adventure">
+            <div class="menu-buttons">
+                <div class="cc-btn cc-btn-primary menu-btn" id="btn-menu-play">Play</div>
+                <div class="cc-btn menu-btn" id="btn-menu-settings">Settings</div>
+                <div class="cc-btn menu-btn" id="btn-menu-account">Account</div>
+            </div>
+        </div></div></div>
+        <div id="menu-version">CreadorCraft Adventure Web Client v1.0.0 &middot; English</div>
+    </div>
+
+    <!-- Submenú Jugar: 2 opciones -->
+    <div id="screen-play" class="screen">
+        <div class="panel-topbar">
+            <div class="cc-btn cc-btn-small cc-btn-back" id="btn-play-back">&larr; Back</div>
+        </div>
+        <div class="panel-body menu-two">
+            <div class="cc-frame" style="text-align:center;">
+                <div class="cc-btn cc-btn-primary" id="btn-play-official" style="display:block;">Play CreadorCraft Adventure</div>
+                <div class="cc-btn" id="btn-play-community" style="display:block;">Community Servers</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Configuración -->
+    <div id="screen-settings" class="screen">
+        <div class="panel-topbar">
+            <div class="cc-btn cc-btn-small cc-btn-back" id="btn-settings-back">&larr; Back</div>
+        </div>
+        <div class="panel-body">
+            <div class="cc-frame">
+                <div class="cc-panel-title">Settings</div>
+
+                <div class="cc-label">Frame color</div>
+                <div class="cc-color-row">
+                    <span class="cc-color-cell"><input type="color" class="cc-color-input" id="color-frame" value="#6B4E2E"></span>
+                    <input type="text" class="cc-input cc-hex" id="hex-frame" maxlength="7" value="#6B4E2E" title="Hex code (#RRGGBB)">
+                    <div class="cc-btn cc-btn-small" id="btn-hex-frame">Apply</div>
+                </div>
+
+                <div class="cc-label">Button color</div>
+                <div class="cc-color-row">
+                    <span class="cc-color-cell"><input type="color" class="cc-color-input" id="color-button" value="#3A2B18"></span>
+                    <input type="text" class="cc-input cc-hex" id="hex-button" maxlength="7" value="#3A2B18" title="Hex code (#RRGGBB)">
+                    <div class="cc-btn cc-btn-small" id="btn-hex-button">Apply</div>
+                </div>
+
+                <div class="cc-label">Quick swatches</div>
+                <div class="cc-swatches" id="swatches"></div>
+
+                <div class="cc-label">“Entertainment” color</div>
+                <div class="cc-color-row" id="ent-color-row">
+                    <span class="cc-text">Red</span>
+                    <div class="cc-btn cc-btn-small" id="btn-ent-red" style="border-color:#C1352D;color:#E88;">&#9679;</div>
+                    <span class="cc-text" style="margin-left:14px;">Green</span>
+                    <div class="cc-btn cc-btn-small" id="btn-ent-green" style="border-color:#2FA84F;color:#8C8;">&#9679;</div>
+                </div>
+
+                <div class="cc-label">Menu music</div>
+                <div class="cc-color-row">
+                    <div class="cc-btn cc-btn-small" id="btn-music-toggle">On</div>
+                </div>
+
+                <div style="text-align:center; margin-top:16px;">
+                    <div class="cc-btn cc-btn-small" id="btn-settings-reset">Restore default colors</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Cuenta -->
+    <div id="screen-account" class="screen">
+        <div class="panel-topbar">
+            <div class="cc-btn cc-btn-small cc-btn-back" id="btn-account-back">&larr; Back</div>
+        </div>
+        <div class="panel-body">
+            <div class="cc-frame">
+                <div class="cc-panel-title">Account</div>
+                <div class="account-row">
+                    <div id="account-avatar"><img src="../assets/max.png" alt="Player"></div>
+                    <div id="account-status" class="cc-text cc-text-strong" style="display:inline-block; vertical-align:middle;">You are not signed in.</div>
+                </div>
+                <div id="account-login-zone">
+                    <div class="cc-label">Verification code (6 bytes)</div>
+                    <div class="cc-text" style="margin-bottom:6px;">Enter the 6 numbers the Discord bot sent you, for example: 12, 34, 56, 78, 90, 11 — or 12 hexadecimal digits.</div>
+                    <input type="text" class="cc-input" id="account-code" autocomplete="off" spellcheck="false" placeholder="12, 34, 56, 78, 90, 11">
+                    <div style="text-align:center; margin-top:8px;">
+                        <div class="cc-btn cc-btn-primary" id="btn-account-login">Sign in</div>
+                    </div>
+                    <div class="cc-text" style="text-align:center; margin-top:10px;">
+                        <a id="discord-link" href="https://discord.com/users/1180242084049985577" target="_blank" rel="noopener">Open the Discord bot to get your code</a>
+                    </div>
+                </div>
+                <div id="account-logout-zone" style="display:none; text-align:center; margin-top:14px;">
+                    <div class="cc-btn cc-btn-small cc-btn-danger" id="btn-account-logout">Sign out</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Servidores de Comunidad -->
+    <div id="screen-servers" class="screen">
+        <div class="panel-topbar">
+            <div class="cc-btn cc-btn-small cc-btn-back" id="btn-servers-back">&larr; Back</div>
+        </div>
+        <div class="panel-body">
+            <div class="cc-frame">
+                <div class="cc-panel-title">Community Servers</div>
+                <div id="servers-list" class="server-list"></div>
+                <div style="text-align:center; margin-top:14px;">
+                    <div class="cc-btn cc-btn-primary" id="btn-servers-add">Add server</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Carga al entrar a un servidor: 4 etapas -->
+    <div id="screen-gameload" class="screen">
+        <div class="center-col"><div class="center-col-inner"><div class="center-col-cell">
+            <img class="title-img" src="../assets/title.png" alt="CreadorCraft Adventure">
+            <div class="load-stages">
+                <div class="load-stage" id="load-stage-1"><span class="stage-mark"></span>Connecting to the server</div>
+                <div class="load-stage" id="load-stage-2"><span class="stage-mark"></span>Generating terrain</div>
+                <div class="load-stage" id="load-stage-3"><span class="stage-mark"></span>Loading resources</div>
+                <div class="load-stage" id="load-stage-4"><span class="stage-mark"></span><span class="cc-gold">Entering!</span></div>
+            </div>
+            <div style="margin-top:24px;">
+                <div class="cc-btn cc-btn-small" id="btn-load-cancel">Cancel</div>
+            </div>
+        </div></div></div>
+    </div>
+
+    <!-- Juego (motor RetroDual2D desacoplado) -->
+    <div id="screen-game" class="screen">
+        <div id="game-container"></div>
+        <div id="game-topbar">
+            <div class="cc-btn cc-btn-small" id="btn-game-exit">Menu</div>
+        </div>
+    </div>
+
+    <!-- Modal genérico -->
+    <div id="modal-layer">
+        <div class="cc-frame" id="modal-box">
+            <div class="cc-panel-title" id="modal-title">Error</div>
+            <div class="cc-text cc-text-strong" id="modal-text"></div>
+            <div id="modal-buttons" style="text-align:center; margin-top:12px;"></div>
+        </div>
+    </div>
+
+    <!-- Botón condicional de pantalla completa -->
+    <div id="btn-fullscreen" title="Fullscreen">
+        <span class="fs-corner fs-tl"></span><span class="fs-corner fs-tr"></span>
+        <span class="fs-corner fs-bl"></span><span class="fs-corner fs-br"></span>
+    </div>
+
+    <!-- Aviso de orientación vertical -->
+    <div id="orientation-guard">
+        <div class="orientation-inner"><div class="orientation-cell">
+            <div class="orientation-phone"></div>
+            <div class="cc-text cc-text-strong">Rotate your device to landscape to play.</div>
+        </div></div>
+    </div>
+
+</div>
+<noscript>
+    <div style="color:#EDE0C8; font-family: serif; padding: 40px; text-align:center;">
+        <a href="../en/">English</a> &middot;
+        <a href="../es/">Espa&ntilde;ol</a> &middot;
+        <a href="../pt/">Portugu&ecirc;s</a> &middot;
+        <a href="../it/">Italiano</a> &middot;
+        <a href="../fr/">Fran&ccedil;ais</a>
+    </div>
+</noscript>
+<script>
+window.CCAW_CONFIG = {
+    lang: "en",
+    langName: "English",
+    debug: false,
+    assetsBase: "../assets",
+    jsBase: "js",
+    engineScript: "js/retrodual2d.min.js",
+    authBase: "https://creadorcraft-adventure-auth.onrender.com",
+    discordBotUrl: "https://discord.com/users/1180242084049985577",
+    officialServerUrl: "",
+    version: "1.0.0",
+    strings: {"meta.lang":"en","meta.langName":"English","app.title":"CreadorCraft Adventure","meta.desc":"2D medieval sandbox adventure. Explore, build and survive with Max.","loading.app":"Loading...","splash.hint":"Click to skip","menu.play":"Play","menu.settings":"Settings","menu.account":"Account","play.official":"Play CreadorCraft Adventure","play.community":"Community Servers","common.back":"Back","common.cancel":"Cancel","common.accept":"OK","common.save":"Save","common.delete":"Delete","common.edit":"Edit","common.connect":"Connect","common.add":"Add server","common.close":"Close","common.yes":"Yes","common.no":"No","settings.title":"Settings","settings.appearance":"Appearance","settings.frameColor":"Frame color","settings.buttonColor":"Button color","settings.entColor":"“Entertainment” color","settings.entGreen":"Green","settings.entRed":"Red","settings.music":"Menu music","settings.on":"On","settings.off":"Off","settings.hex":"Hex code (#RRGGBB)","settings.hexApply":"Apply","settings.reset":"Restore default colors","settings.resetDone":"Colors restored.","settings.swatches":"Quick swatches","account.title":"Account","account.loggedAs":"Signed in as:","account.notLogged":"You are not signed in.","account.codeLabel":"Verification code (6 bytes)","account.codeHelp":"Enter the 6 numbers the Discord bot sent you, for example: 12, 34, 56, 78, 90, 11 — or 12 hexadecimal digits.","account.codeInvalid":"That doesn't look like a valid code. Use the 6 numbers the bot sent you (e.g. 12, 34, 56, 78, 90, 11) or 12 hex digits.","account.login":"Sign in","account.logout":"Sign out","account.discord":"Open the Discord bot to get your code","account.loginOk":"Signed in! Welcome, %s.","account.loginFail":"Invalid or expired code.","account.netFail":"Could not reach the authentication service. Try again in a moment.","account.logoutOk":"Signed out.","account.avatar":"Player","first.title":"Welcome to CreadorCraft Adventure!","first.text":"To play online you need to sign in with your Discord account. You can do it now or later from the Account menu.","first.action":"Go to Account","first.later":"Later","servers.title":"Community Servers","servers.name":"Name","servers.address":"Address (wss://...)","servers.addTitle":"Add server","servers.editTitle":"Edit server","servers.empty":"You have not added any servers yet.","servers.invalid":"Please enter a valid name and a ws:// or wss:// address.","servers.confirmDelete":"Delete server “%s”?","official.soon":"The official CreadorCraft Adventure server is not available yet. You can already add Community Servers and connect to them!","load.connecting":"Connecting to the server","load.terrain":"Generating terrain","load.resources":"Loading resources","load.entering":"Entering!","game.exit":"Menu","game.confirmExit":"Leave this server?","game.engineMissing":"The game engine (RetroDual2D) could not be loaded. The menu keeps working normally.","game.wsUnsupported":"Your browser does not support WebSocket.","game.binUnsupported":"Your browser does not support binary WebSocket connections.","game.disconnected":"Disconnected from server","game.timeout":"The connection timed out due to inactivity.","game.loginRequired":"You must sign in to join this server.","game.ticketFail":"Could not obtain the access ticket. Try again.","orientation":"Rotate your device to landscape to play.","fullscreen.tip":"Fullscreen","modal.error":"Error","manifest.name":"CreadorCraft Adventure","manifest.shortName":"CreadorCraft","manifest.description":"2D medieval sandbox adventure with a living cooperative ecosystem."}
+};
+</script>
+<script src="js/ccaweb.min.js"></script>
+</body>
+</html>
