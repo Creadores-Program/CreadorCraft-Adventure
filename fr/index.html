@@ -180,32 +180,29 @@ img { -ms-interpolation-mode: bicubic; }
     background: linear-gradient(to bottom, #0A0812, #050505);
     text-align: center;
 }
-.splash-wrap {
-    display: table;
-    width: 100%;
-    height: 100%;
-    zoom: 1;
-}
-.splash-inner {
-    display: table-cell;
-    vertical-align: middle;
-    text-align: center;
-    padding: 16px 12px;
-    zoom: 1; /* hasLayout */
-}
+/* Logotipo al 100% de la pantalla conservando su relación de aspecto:
+ * JS fija posición y tamaño exactos (cobertura centrada, sin deformar).
+ * El respaldo CSS (100% de ancho, alto automático) también conserva
+ * el aspecto mientras JS aún no ha corrido. */
 .splash-logo {
-    display: inline-block;
-    margin: 0 auto;
-    /* El tamaño exacto lo fija JS según la ventana para que NUNCA
-     * se corte (conserva la relación de aspecto del logo). */
-    width: auto;
+    position: absolute;
+    display: block;
+    left: 0;
+    top: 0;
+    width: 100%;
     height: auto;
-    max-width: 94%;
     border: 0;
+    z-index: 1;
 }
+/* "Entertainment" se superpone al logotipo, debajo de "Program";
+ * JS fija su posición y tamaño. Entra SIN fadeIn (flip directo). */
 #entertainment {
-    margin: 18px 0 0 0;
-    font-size: 40px; /* JS lo ajusta al ancho de la ventana */
+    position: absolute;
+    left: 0;
+    right: 0;
+    text-align: center;
+    z-index: 5;
+    font-size: 40px; /* JS lo ajusta al tamaño de la ventana */
     font-weight: bold;
     letter-spacing: 4px;
     line-height: 1.2;
@@ -223,11 +220,12 @@ img { -ms-interpolation-mode: bicubic; }
 }
 #splash-hint {
     position: absolute;
-    bottom: 18px;
+    top: 8px;
     left: 0; right: 0;
     text-align: center;
     color: #6A6456;
-    font-size: 13px;
+    font-size: 12px;
+    z-index: 6;
 }
 
 /* ---------- Pantalla de carga / menú ---------- */
@@ -540,12 +538,8 @@ img { -ms-interpolation-mode: bicubic; }
 
     <!-- Splash: Creadores Program Entertainment -->
     <div id="screen-splash" class="screen visible">
-        <div class="splash-wrap">
-            <div class="splash-inner">
-                <img class="splash-logo" src="../assets/creadoresprogram.jpg" alt="Creadores Program">
-                <div id="entertainment">Entertainment</div>
-            </div>
-        </div>
+        <img class="splash-logo" src="../assets/creadoresprogram.jpg" alt="Creadores Program">
+        <div id="entertainment">Entertainment</div>
         <div id="splash-hint">Touchez pour passer</div>
     </div>
 
