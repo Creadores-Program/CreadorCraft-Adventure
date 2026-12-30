@@ -36,17 +36,20 @@
         /* 1) fetch (moderno; acepta ArrayBuffer como cuerpo) */
         if (typeof window.fetch === 'function' && CCAW.CCABuf.hasTypedArrays()) {
             var ab = CCAW.CCABuf.toArrayBuffer(body);
+            /* El estado HTTP vive en `res`; `res.arrayBuffer()` devuelve solo
+             * los bytes. Se guarda aquí para no leerlo del ArrayBuffer. */
+            var httpStatus = 0;
             window.fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/octet-stream' },
                 body: ab
             }).then(function (res) {
+                httpStatus = (res && typeof res.status === 'number') ? res.status : 0;
                 return res.arrayBuffer();
             }).then(function (buf) {
-                var status = buf.status;
-                cb({ ok: status >= 200 && status < 300, status: status, bytes: CCAW.CCABuf.toByteArray(buf) });
+                cb({ ok: httpStatus >= 200 && httpStatus < 300, status: httpStatus, bytes: CCAW.CCABuf.toByteArray(buf) });
             }, function (err) {
-                /* Fallo de fetch: probamos el siguiente eslabón ANTES de rendirnos */
+                /* Fallo de fetch (red o cuerpo ilegible): probamos XHR antes de rendirnos */
                 self._xhr(url, body, cb, true);
             });
             return;

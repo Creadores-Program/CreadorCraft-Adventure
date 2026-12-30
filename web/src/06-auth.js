@@ -41,6 +41,11 @@
     CCAAuth.prototype.login = function (code6, cb) {
         try {
             CCAW.http.post(this.base + '/login', code6, function (res) {
+                if (res.status === 401) {
+                    /* Código incorrecto o expirado. */
+                    cb({ ok: false, error: 'unauthorized' });
+                    return;
+                }
                 if (!res.ok || !res.bytes || res.bytes.length < 1) {
                     cb({ ok: false, error: 'http' });
                     return;

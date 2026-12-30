@@ -628,7 +628,7 @@
                         self.str('account.loginOk').replace('%s', res.username || ''), [
                         { label: self.str('common.accept'), primary: true, fn: null }
                     ]);
-                } else if (res.error === 'unauthorized' || res.error === 'http') {
+                } else if (res.error === 'unauthorized' || res.error === 'bad-response') {
                     /* 401 = código incorrecto; fallo de red = netFail. */
                     self.modal(self.str('modal.error'), self.str('account.loginFail'), [
                         { label: self.str('common.accept'), primary: true, fn: null }
