@@ -49,7 +49,7 @@
                     var r = new CCAW.CCABuf(res.bytes);
                     var nameLen = r.readUnsignedByte();
                     var name = '';
-                    if (nameLen > 0) { name = r.readString(); }
+                    if (nameLen > 0) { name = CCAW.CCABuf.utf8Decode(r.readBytes(nameLen), 0, nameLen); }
                     var token = r.readBytes(32);
                     cb({ ok: true, username: name, token: token });
                 } catch (e) {

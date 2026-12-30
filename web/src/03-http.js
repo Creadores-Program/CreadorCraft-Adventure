@@ -43,7 +43,8 @@
             }).then(function (res) {
                 return res.arrayBuffer();
             }).then(function (buf) {
-                cb({ ok: true, status: 200, bytes: CCAW.CCABuf.toByteArray(buf) });
+                var status = buf.status;
+                cb({ ok: status >= 200 && status < 300, status: status, bytes: CCAW.CCABuf.toByteArray(buf) });
             }, function (err) {
                 /* Fallo de fetch: probamos el siguiente eslabón ANTES de rendirnos */
                 self._xhr(url, body, cb, true);

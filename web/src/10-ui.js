@@ -574,6 +574,9 @@
     /** Parsea el código de 6 bytes: decimales "12,34,..." o 12 hex. */
     CCAUI.prototype.parseCode = function (raw) {
         var s = String(raw || '').replace(/\s+/g, '');
+        if (s.charAt(0) === '[' && s.charAt(s.length - 1) === ']') {
+            s = s.substring(1, s.length - 1);   // tolerar el pegado directo del mensaje del bot
+        }
         var out = [], i;
         if (s.indexOf(',') >= 0) {
             var parts = s.split(',');
