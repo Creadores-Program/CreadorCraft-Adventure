@@ -432,7 +432,8 @@
             }).then(function (res) {
                 return res.arrayBuffer();
             }).then(function (buf) {
-                cb({ ok: true, status: 200, bytes: CCAW.CCABuf.toByteArray(buf) });
+                var status = buf.status;
+                cb({ ok: status >= 200 && status < 300, status: status, bytes: CCAW.CCABuf.toByteArray(buf) });
             }, function (err) {
                 /* Fallo de fetch: probamos el siguiente eslabón ANTES de rendirnos */
                 self._xhr(url, body, cb, true);
@@ -977,7 +978,7 @@
                     var r = new CCAW.CCABuf(res.bytes);
                     var nameLen = r.readUnsignedByte();
                     var name = '';
-                    if (nameLen > 0) { name = r.readString(); }
+                    if (nameLen > 0) { name = CCAW.CCABuf.utf8Decode(r.readBytes(nameLen), 0, nameLen); }
                     var token = r.readBytes(32);
                     cb({ ok: true, username: name, token: token });
                 } catch (e) {
@@ -2310,6 +2311,9 @@
     /** Parsea el código de 6 bytes: decimales "12,34,..." o 12 hex. */
     CCAUI.prototype.parseCode = function (raw) {
         var s = String(raw || '').replace(/\s+/g, '');
+        if (s.charAt(0) === '[' && s.charAt(s.length - 1) === ']') {
+            s = s.substring(1, s.length - 1);   // tolerar el pegado directo del mensaje del bot
+        }
         var out = [], i;
         if (s.indexOf(',') >= 0) {
             var parts = s.split(',');
