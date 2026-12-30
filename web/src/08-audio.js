@@ -23,6 +23,8 @@
         this._musicWanted = false;
         this._fadeTimer = null;
         this._pendingRetry = false;
+        this._unduckTimer = null;     /* efecto reproductor: retraso del fadeIn */
+        this._unduckFade = null;       /* efecto reproductor: fadeIn de vuelta */
     }
 
     CCAAudio.prototype._makeAudio = function (src, loop) {
@@ -72,41 +74,58 @@
     };
 
     /* ---------- Clic de UI ---------- */
+    /* Clic INMEDIATO a volumen completo, SIN fadeIn. La música del menú
+     * se comporta como un reproductor de música: se atenúa mientras
+     * suena el clic (como al llegar una notificación) y hace fadeIn
+     * al terminar el clic. */
     CCAAudio.prototype.playClick = function () {
         if (!this._clickAudio) {
             var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
             this._clickAudio = this._makeAudio(base + '/audio/click.ogg', false);
             this._silence(this._clickAudio);
-            /* volumen moderado */
-            try { this._clickAudio.volume = 0.5; } catch (e) { }
         }
         var a = this._clickAudio;
         if (!a || a._ccaw_dead) { return; }
+        try { a.volume = 1; } catch (e) { }
+        try { a.currentTime = 0; } catch (e) { }
         try {
-            if (a.readyState >= 2 || a._ccaw_loaded) {
-                a.currentTime = 0;
-                var p = a.play();
-                if (p && typeof p['catch'] === 'function') { p['catch'](function () { }); }
-            } else {
-                var once = function () {
-                    a._ccaw_loaded = true;
-                    try {
-                        var p2 = a.play();
-                        if (p2 && typeof p2['catch'] === 'function') { p2['catch'](function () { }); }
-                    } catch (e) { /* ignorado */ }
-                    if (typeof a.removeEventListener === 'function') {
-                        a.removeEventListener('canplay', once, false);
-                    }
-                };
-                if (typeof a.addEventListener === 'function') {
-                    a.addEventListener('canplay', once, false);
-                } else if (typeof a.attachEvent === 'function') {
-                    a.attachEvent('oncanplay', once);
-                }
-                var p3 = a.play();
-                if (p3 && typeof p3['catch'] === 'function') { p3['catch'](function () { }); }
-            }
+            var p = a.play();
+            if (p && typeof p['catch'] === 'function') { p['catch'](function () { }); }
         } catch (e) { /* sin audio disponible: silencio seguro */ }
+        this._duckMenuMusic();
+    };
+
+    /** Efecto reproductor: la música baja durante el clic. */
+    CCAAudio.prototype._duckMenuMusic = function () {
+        var m = this.menuAudio, self = this;
+        if (!m || m._ccaw_dead || !this._musicWanted) { return; }
+        try { if (m.paused) { return; } } catch (e) { return; }
+        if (this._unduckTimer) { window.clearTimeout(this._unduckTimer); this._unduckTimer = null; }
+        if (this._unduckFade) { window.clearInterval(this._unduckFade); this._unduckFade = null; }
+        /* Si la música aún está en su fadeIn de arranque, se cancela:
+         * el fadeIn de vuelta del unduck se encarga de subirla. */
+        if (this._fadeTimer) { window.clearInterval(this._fadeTimer); this._fadeTimer = null; }
+        try { m.volume = 0.12; } catch (e) { }
+        /* El fadeIn de la música arranca cuando termina el clic. */
+        this._unduckTimer = window.setTimeout(function () { self._unduckMenuMusic(); }, 450);
+    };
+
+    /** La música regresa con fadeIn (patrón de notificación/reproductor). */
+    CCAAudio.prototype._unduckMenuMusic = function () {
+        var m = this.menuAudio, self = this;
+        this._unduckTimer = null;
+        if (!m || m._ccaw_dead || !this._musicWanted) { return; }
+        if (this._unduckFade) { window.clearInterval(this._unduckFade); }
+        var vol = 0.12, target = 0.65, step = (target - 0.12) / 10;
+        this._unduckFade = window.setInterval(function () {
+            vol += step;
+            if (vol >= target) {
+                vol = target;
+                window.clearInterval(self._unduckFade);
+                self._unduckFade = null;
+            }
+            try { m.volume = vol; } catch (e) { }
+        }, 130);
     };
 
     /* ---------- Música del menú ---------- */
@@ -166,6 +185,8 @@
         var self = this, a = this.menuAudio;
         this._musicWanted = false;
         this._pendingRetry = false;
+        if (this._unduckTimer) { window.clearTimeout(this._unduckTimer); this._unduckTimer = null; }
+        if (this._unduckFade) { window.clearInterval(this._unduckFade); this._unduckFade = null; }
         if (this._fadeTimer) {
             window.clearInterval(this._fadeTimer);
             this._fadeTimer = null;

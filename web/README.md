@@ -13,8 +13,8 @@ Cliente web oficial de **CreadorCraft Adventure** (Creadores Program Entertainme
 - **Persistencia con fallbacks**: IndexedDB > localStorage > sessionStorage/cookies > memoria.
 - **UI local ampliada**: paneles de personalización (colores de marco y botones con `<input type="color">` y respaldo ES3 de muestras + hex), gestor de servidores de comunidad (añadir/editar/eliminar/conectar), botón condicional de pantalla completa.
 - **Orientación horizontal obligatoria** con aviso de bloqueo en vertical.
-- **Splash Creadores Program Entertainment**: fadeIn del logo, flip 3D de "Entertainment" (con respaldo sin 3D), expansión y fadeOut.
-- **Audio**: clic de UI **solo** en controles de interfaz (nunca en acciones de juego) y música medieval del menú con fade-in; sin trucos anti-autoplay.
+- **Splash Creadores Program Entertainment**: el logotipo cubre el 100% de la pantalla conservando su relación de aspecto, con fadeIn del logo, flip 3D de "Entertainment" **sin fadeIn** (respaldo por escala 2D), expansión y fadeOut.
+- **Audio**: clic de UI **solo** en controles de interfaz (nunca en acciones de juego), inmediato y sin fadeIn; la música del menú se comporta como un reproductor: se atenúa mientras suena el clic y regresa con fade-in al terminar (patrón de notificación). Sin trucos anti-autoplay.
 
 ## Estructura
 
@@ -31,7 +31,7 @@ web/
 │   ├── 05-proto.js      DataPackets del protocolo (paridad ProtocolLib)
 │   ├── 06-auth.js       wakeup / login / get-ticket
 │   ├── 07-store.js      IndexedDB > localStorage > sessionStorage/cookies > memoria
-│   ├── 08-audio.js      Clic de UI + música del menú (.ogg pendientes)
+│   ├── 08-audio.js      Clic de UI + música del menú (ducking de reproductor)
 │   ├── 09-theme.js      Tema medieval de icon.png + colores personalizables
 │   ├── 10-ui.js         Pantallas, splash, menús, modal, orientación, fullscreen
 │   ├── 11-game.js       Sesión de juego: red <-> RetroDual2D (desacoplado)
@@ -47,7 +47,7 @@ web/
 │   ├── title.png        Título del juego
 │   ├── creadoresprogram.jpg  Logo del splash
 │   ├── max.png          Personaje (avatar de cuenta)
-│   └── audio/           ⚠ PENDIENTE: click.ogg y menu.ogg (respaldo silencioso)
+│   └── audio/           click.ogg y menu.ogg (respaldo silencioso si faltan)
 └── dist/                (generado) Salida del build
     ├── index.html       Redirección de raíz por idioma
     ├── <lang>/          Página minificada + manifest + js
@@ -82,9 +82,9 @@ El CI de GitHub Actions (job `buildweb` en `.github/workflows/Build.yml`) ejecut
 - `SetItemHandDatapacket` es `unsigned short` (según ProtocolLib).
 - Respuestas de UI: `UIDatapacket` (`0x1F`) Modal/Simple/Custom según el schema de `UIResponse`.
 
-## Audio pendiente (marcadores .ogg)
+## Audio
 
-Los archivos `assets/audio/click.ogg` (clic de UI) y `assets/audio/menu.ogg` (música instrumental medieval épica del menú) **aún no existen** en el repositorio: un agente de texto/código no genera binarios `.ogg` directamente. Las rutas ya están conectadas y el cliente tiene un respaldo silencioso y seguro si no existen (ningún error, ninguna interrupción). Para completarlos, coloca ahí los archivos `.ogg` con esos nombres exactos.
+`assets/audio/click.ogg` (clic de UI) y `assets/audio/menu.ogg` (música instrumental medieval épica del menú) ya forman parte del repositorio. Si faltaran, el cliente mantiene un respaldo silencioso y seguro (ningún error, ninguna interrupción).
 
 ## Controles (dentro del juego, motor RetroDual2D)
 

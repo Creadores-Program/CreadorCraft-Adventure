@@ -181,19 +181,45 @@
         img.style.height = Math.round(h) + 'px';
     };
 
-    /** Dimensiona el logo y el texto del splash para que NUNCA se corten. */
+    /** Dimensiona el splash: el logotipo cubre el 100% de la pantalla
+     *  conservando su relación de aspecto (cobertura centrada) y
+     *  "Entertainment" se coloca debajo de "Program" sin salirse. */
     CCAUI.prototype._layoutSplash = function () {
         var splash = $('screen-splash');
         if (!splash) { return; }
         var vp = this._viewportSize();
         var logo = splash.getElementsByTagName('img')[0];
+        var geo = { s: 1, left: 0, top: 0, nh: 1048 };
         if (logo) {
-            this._fitImg(logo, Math.round(vp.w * 0.92), Math.round(vp.h * 0.52), 1400, 1048);
+            var nw = logo.naturalWidth || 1400;
+            var nh = logo.naturalHeight || 1048;
+            /* Cobertura: la escala mayor hace que el logotipo llene
+             * TODA la pantalla sin deformarlo. */
+            var s = Math.max(vp.w / nw, vp.h / nh);
+            var dw = Math.round(nw * s);
+            var dh = Math.round(nh * s);
+            var dl = Math.round((vp.w - dw) / 2);
+            var dtp = Math.round((vp.h - dh) / 2);
+            logo.style.left = dl + 'px';
+            logo.style.top = dtp + 'px';
+            logo.style.width = dw + 'px';
+            logo.style.height = dh + 'px';
+            geo = { s: s, left: dl, top: dtp, nh: nh };
         }
         var ent = $('entertainment');
         if (ent) {
-            this._entSize = Math.max(22, Math.min(44, Math.round(vp.w / 14)));
-            ent.style.fontSize = this._entSize + 'px';
+            var size = Math.max(20, Math.min(44, Math.floor(vp.w / 16), Math.floor(vp.h / 7)));
+            this._entSize = size;
+            ent.style.fontSize = size + 'px';
+            /* Debajo de "Program" en el logotipo (~70% de su altura),
+             * con tope para no salirse de la pantalla (se reserva el
+             * alto extra de la animación de expansión). */
+            var entH = Math.round(size * 1.2);
+            var top = Math.round(geo.top + geo.nh * 0.70 * geo.s);
+            var maxTop = vp.h - Math.ceil(entH * 1.5) - 6;
+            if (top > maxTop) { top = maxTop; }
+            if (top < 4) { top = 4; }
+            ent.style.top = top + 'px';
         }
     };
 
@@ -218,7 +244,6 @@
         var lists = [], i, j;
         if (window.document.getElementsByClassName) {
             lists.push(window.document.getElementsByClassName('center-col-cell'));
-            lists.push(window.document.getElementsByClassName('splash-inner'));
         }
         for (i = 0; i < lists.length; i++) {
             for (j = 0; j < lists[i].length; j++) {
@@ -248,9 +273,6 @@
         var splash = $('screen-splash');
         var logo = splash ? splash.getElementsByTagName('img')[0] : null;
         var ent = $('entertainment');
-        var inner = null;
-        var wrap = splash ? splash.getElementsByTagName('div') : [];
-        if (wrap.length > 0) { inner = wrap[0]; }
 
         if (!splash) {
             /* Sin elemento de splash: ir directo al arranque. */
@@ -263,10 +285,17 @@
         /* Dimensionar logo y texto según la ventana ANTES de animar. */
         this._layoutSplash();
 
-        /* Estado inicial: logo invisible. */
+        /* Estado inicial: logo invisible (fadeIn del logotipo). */
         this._setOpacity(splash, 1);
         if (logo) { this._setOpacity(logo, 0); }
-        if (ent) { this._setOpacity(ent, 0); ent.style.visibility = 'hidden'; }
+        /* "Entertainment" SIN fadeIn: entra ya visible directamente con
+         * el flip 3D (respaldo: escala 2D si no hay transformaciones). */
+        if (ent) {
+            this._setOpacity(ent, 1);
+            ent.style.visibility = 'hidden';
+            if (this._has3D()) { this._setTransform(ent, 'rotateX(90deg)'); }
+            else { this._setTransform(ent, 'scale(0.55)'); }
+        }
 
         function skip(ev) {
             preventDefault(ev);
@@ -278,21 +307,19 @@
         /* Fase 0: fadeIn del logotipo completo de Creadores Program. */
         if (logo) {
             t.animate(logo, { opacity: [0, 1] }, 1100, function () {
-                /* Fase 1: "Entertainment" con flip (respaldo: fade simple). */
+                /* Fase 1: "Entertainment" entra con flip, ya visible (sin fade). */
                 if (!ent) { t._holdSplash(); return; }
                 ent.style.visibility = 'visible';
                 if (t._has3D()) {
-                    t._setTransform(ent, 'rotateX(90deg)');
-                    t.animate(ent, { opacity: [0, 1], rotateX: [90, 0] }, 850, function () {
+                    t.animate(ent, { rotateX: [90, 0] }, 850, function () {
                         /* Fase 2: expansión. */
                         t.animate(ent, { scale: [1, 1.45], letterSpacing: [4, 12] }, 620, function () {
                             t._holdSplash();
                         });
                     });
                 } else {
-                    /* Navegador de 2009 sin flip 3D: entrada por opacidad y tamaño. */
-                    var entSize = t._entSize || 40;
-                    t.animate(ent, { opacity: [0, 1], fontSize: [entSize - 10, entSize] }, 850, function () {
+                    /* Navegador sin flip 3D: entrada por escala 2D. */
+                    t.animate(ent, { scale: [0.55, 1] }, 850, function () {
                         t.animate(ent, { letterSpacing: [4, 12] }, 620, function () {
                             t._holdSplash();
                         });

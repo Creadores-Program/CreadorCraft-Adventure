@@ -24,8 +24,8 @@
     CCAAuth.prototype.wakeup = function () {
         var self = this;
         var now = Date.now();
-        /* Anti-spam de cortesía: máximo 1 wakeUp cada 60s en esta sesión. */
-        if (now - this.lastWake < 60000) { return; }
+        /* Anti-spam de cortesía: máximo 1 wakeUp cada 30s en esta sesión. */
+        if (now - this.lastWake < 30000) { return; }
         this.lastWake = now;
         try {
             CCAW.http.post(this.base + '/wakeup', [0x00], function (res) {
@@ -64,9 +64,14 @@
     /**
      * POST /get-ticket.
      * cb({ ok:boolean, ticket?:Array, error?:string })
-     * Reintenta automáticamente hasta 3 veces (Render puede tardar en
-     * despertar) esperando 4s entre intentos.
+     * Reintenta automáticamente con retroceso progresivo: el servicio
+     * gratuito de Render puede tardar más de 20 segundos en despertar
+     * tras el wakeUp (medido: ~21s), así que se espera hasta ~2 minutos
+     * antes de rendirse (el usuario puede cancelar desde la pantalla
+     * de carga).
      */
+    CCAAuth.TICKET_RETRY_DELAYS = [8000, 16000, 24000, 32000, 40000];
+
     CCAAuth.prototype.getTicket = function (masterToken, serverIp, cb, attempt) {
         var self = this;
         attempt = attempt || 0;
@@ -82,14 +87,15 @@
                     return;
                 }
                 if (res.status === 401) {
-                    /* MasterToken invencible/expirado: no reintentar. */
+                    /* MasterToken inválido/expirado: no reintentar. */
                     cb({ ok: false, error: 'unauthorized' });
                     return;
                 }
-                if (attempt < 2) {
+                var delays = CCAAuth.TICKET_RETRY_DELAYS;
+                if (attempt < delays.length) {
                     window.setTimeout(function () {
                         self.getTicket(masterToken, serverIp, cb, attempt + 1);
-                    }, 4000);
+                    }, delays[attempt]);
                 } else {
                     cb({ ok: false, error: 'http' });
                 }
