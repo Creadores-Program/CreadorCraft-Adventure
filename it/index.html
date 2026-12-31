@@ -228,14 +228,17 @@ img { -ms-interpolation-mode: bicubic; }
     z-index: 6;
 }
 
-/* ---------- Cinemáticas de fondo del menú principal ---------- */
-/* Capa SIEMPRE detrás del título (title.png) y de los botones
- * (Jugar/Configuración/Cuenta): primer hijo de #screen-menu, sin
- * z-index; .center-col (posicionado y posterior en el DOM) se pinta
- * encima (apilamiento CSS 2.1). Nunca opaca la UI: es solo un fondo
- * con zoom lento y desplazamiento suave animados por JS
- * (13-cinematics.js). Oculta hasta que la primera escena está
- * COMPLETAMENTE cargada (clase cine-ready añadida por JS). */
+/* ---------- Cinemáticas de fondo de los menús ---------- */
+/* Capa COMPARTIDA detrás de la UI de TODOS los menús (principal,
+ * Jugar, Configuración, Cuenta y Servidores): hijo directo de #app
+ * antes de esas pantallas, sin z-index; las pantallas posicionadas
+ * posteriores se pintan encima (apilamiento CSS 2.1) y los paneles
+ * opacos (.cc-frame, .server-entry) tapan la cinemática con su propio
+ * fondo. Nunca opaca la UI: es solo un fondo con zoom lento y
+ * desplazamiento suave animados por JS (13-cinematics.js). Oculta
+ * hasta que la primera escena está COMPLETAMENTE cargada (clase
+ * cine-ready añadida por JS); al salir de los menús, JS la oculta
+ * con visibility inline mientras limpia sus timers. */
 #cinematics {
     position: absolute;
     top: 0; left: 0; right: 0; bottom: 0;
@@ -574,12 +577,18 @@ img { -ms-interpolation-mode: bicubic; }
         </div></div></div>
     </div>
 
+    <!-- Cinemáticas de fondo del menú: capa COMPARTIDA bajo todas las
+         pantallas de menú (principal, Jugar, Configuración, Cuenta y
+         Servidores de comunidad). Primer hijo de #app: se pinta debajo
+         de las pantallas (apilamiento CSS 2.1); las transparentes dejan
+         ver la cinemática y los paneles opacos la tapan. 13-cinematics.js
+         las precarga, rota cada 2 min, las oculta al entrar en carga de
+         servidor/juego y limpia sus timers; nunca muestra una escena
+         a medias. -->
+    <div id="cinematics"></div>
+
     <!-- Menú principal: 3 opciones -->
     <div id="screen-menu" class="screen">
-        <!-- Cinemáticas de fondo: DETRÁS del título y de los botones.
-             13-cinematics.js las precarga, rota cada 2 min y limpia sus
-             timers al salir; nunca muestra una escena a medias. -->
-        <div id="cinematics"></div>
         <div class="center-col"><div class="center-col-inner"><div class="center-col-cell">
             <img class="title-img" src="../assets/title.png" alt="CreadorCraft Adventure">
             <div class="menu-buttons">
