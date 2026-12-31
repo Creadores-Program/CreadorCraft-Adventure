@@ -1,5 +1,5 @@
 /*!
- * CreadorCraft Adventure — Cliente Web (ES3 / HTML 2009)
+ * CreadorCraft Adventure — Cliente (ES3 / HTML 2009)
  * (c) 2026 Creadores Program Entertainment
  * https://github.com/Creadores-Program/CreadorCraft-Adventure
  *
@@ -899,7 +899,7 @@
 
     /* ============ Decodificación ligera (sniffing servidor -> cliente) ============
      * El motor RetroDual2D aplica los paquetes completos vía
-     * parseServerPacket(); esta capa solo extrae lo que el CLIENTE WEB
+     * parseServerPacket(); esta capa solo extrae lo que el CLIENTE
      * necesita por sí mismo: opcode, desconexión (motivo) y pings. */
 
     /** Devuelve { op:number, reason?:string } (reason solo en DISCONNECT). */
@@ -951,8 +951,11 @@
 /* 06-auth.js — Cliente de la API de autenticación binaria
  * (CreadorCraft-Adventure-Auth, alojada en Render):
  *
- *   POST /wakeup      -> 1 byte 0x00, se IGNORA la respuesta (despertar
- *                        el servicio gratuito de Render; puede dar error).
+ *   POST /wakeup      -> 1 byte 0x00 (despertar el servicio gratuito de
+ *                        Render). Si no hay respuesta válida (red/5xx)
+ *                        reintenta cada 30 s hasta confirmar 2xx; el
+ *                        estado (waking/online/retrying) se expone a la
+ *                        UI sin bloquear los menús.
  *   POST /login       -> cuerpo: código de 6 bytes (el que envía el bot de
  *                        Discord). Respuesta: [u8 nombreLen][nombre][32B
  *                        MasterToken].
@@ -967,21 +970,86 @@
     function CCAAuth(base) {
         this.base = base || (CCAW.config && CCAW.config.authBase) ||
                     'https://creadorcraft-adventure-auth.onrender.com';
-        this.lastWake = 0;
+        /* Estado del servicio de cuentas expuesto a la UI:
+         *   'idle'     - aún no se ha pedido ningún wakeup
+         *   'waking'   - petición en vuelo
+         *   'online'   - confirmado en línea (HTTP 2xx)
+         *   'retrying' - fallo de red/5xx: reintento programado (30 s) */
+        this.wakeState = 'idle';
+        this._wakeListeners = [];
+        this._wakeBusy = false;
+        this._wakeTimer = null;
+        this.lastOnline = 0;
     }
 
-    /** POST /wakeup. Siempre "tiene éxito": los errores se ignoran. */
+    /* Reintento cada 30 s exactos y revalidación del estado "online"
+     * tras 5 min (el servicio gratuito de Render vuelve a dormirse). */
+    CCAAuth.WAKE_RETRY_MS = 30000;
+    CCAAuth.WAKE_ONLINE_TTL = 300000;
+
+    /** Suscribe fn(estado) a los cambios de wakeState ('waking',
+     *  'online', 'retrying'). Nunca bloquea el flujo local. */
+    CCAAuth.prototype.addWakeListener = function (fn) {
+        if (typeof fn === 'function') { this._wakeListeners.push(fn); }
+    };
+
+    CCAAuth.prototype.getWakeState = function () {
+        return this.wakeState;
+    };
+
+    CCAAuth.prototype._setWakeState = function (state) {
+        this.wakeState = state;
+        var i;
+        for (i = 0; i < this._wakeListeners.length; i++) {
+            try { this._wakeListeners[i](state); } catch (e) { /* UI rota: seguir */ }
+        }
+    };
+
+    /** POST /wakeup con reintentos automáticos: si falla por falta de
+     *  respuesta (error de red, HTTP 5xx o estado no válido), programa
+     *  un reintento con window.setTimeout cada 30 s hasta confirmar el
+     *  backend en línea (HTTP 2xx: 200/204 del servicio activo). */
     CCAAuth.prototype.wakeup = function () {
-        var self = this;
         var now = Date.now();
-        /* Anti-spam de cortesía: máximo 1 wakeUp cada 30s en esta sesión. */
-        if (now - this.lastWake < 30000) { return; }
-        this.lastWake = now;
+        /* Cadena activa: petición en vuelo o reintento ya programado
+         * (nunca se lanzan cadenas duplicadas). */
+        if (this._wakeBusy || this._wakeTimer !== null) { return; }
+        /* En línea y confirmado hace poco: no re-despertar. */
+        if (this.wakeState === 'online' &&
+            now - this.lastOnline < CCAAuth.WAKE_ONLINE_TTL) { return; }
+        this._wakeAttempt();
+    };
+
+    CCAAuth.prototype._wakeAttempt = function () {
+        var self = this;
+        this._wakeBusy = true;
+        this._setWakeState('waking');
         try {
             CCAW.http.post(this.base + '/wakeup', [0x00], function (res) {
-                /* Se ignora si fue correcta o error (servicio gratuito). */
+                self._wakeBusy = false;
+                if (res && res.status >= 200 && res.status < 300) {
+                    /* Servicio activo confirmado: dejar de reintentar. */
+                    self.lastOnline = Date.now();
+                    self._setWakeState('online');
+                    return;
+                }
+                self._scheduleWakeRetry();
             });
-        } catch (e) { /* ignorado a propósito */ }
+        } catch (e) {
+            this._wakeBusy = false;
+            this._scheduleWakeRetry();
+        }
+    };
+
+    /** Reintento en 30 s (un solo timer encadenado, ES3 puro). */
+    CCAAuth.prototype._scheduleWakeRetry = function () {
+        var self = this;
+        this._setWakeState('retrying');
+        if (this._wakeTimer) { window.clearTimeout(this._wakeTimer); }
+        this._wakeTimer = window.setTimeout(function () {
+            self._wakeTimer = null;
+            self._wakeAttempt();
+        }, CCAAuth.WAKE_RETRY_MS);
     };
 
     /**
@@ -1351,7 +1419,7 @@
     CCAW.store = new CCAStore();
 })(this);
 
-/* 08-audio.js — Audio del cliente web:
+/* 08-audio.js — Audio del cliente:
  *
  *  - Clic de UI (assets/audio/click.ogg): SOLO en controles de interfaz
  *    (inicio, configuración, cuenta, servidores, pausa, chat y UIs abiertas
@@ -1840,7 +1908,7 @@
     CCAW.SWATCHES = SWATCHES;
 })(this);
 
-/* 10-ui.js — Interfaz local del cliente web:
+/* 10-ui.js — Interfaz local del cliente:
  *   - Gestor de pantallas y navegación.
  *   - Splash "Creadores Program Entertainment" (fadeIn del logo, flip de
  *     "Entertainment" con respaldo sin 3D, expansión y fadeOut).
@@ -1918,6 +1986,11 @@
             if (isMenuScreen(id)) { CCAW.cinematics.start(); }
             else { CCAW.cinematics.stop(); }
         }
+        /* Wakeup del servicio de cuentas al abrir la interfaz de login:
+         * arranca la cadena de reintentos de 30 s mientras el usuario
+         * escribe su código (el servicio gratuito puede tardar en
+         * despertar). No bloquea los menús ni el flujo local. */
+        if (id === 'screen-account') { CCAW.auth.wakeup(); }
         /* Recentrar/ajustar al tamaño de ventana de la pantalla mostrada. */
         this._fixCentering();
     };
@@ -2397,8 +2470,21 @@
 
         /* Versión en Acerca de. */
         this._setText($('about-version'),
-            'CreadorCraft Adventure Web Client v' +
+            'CreadorCraft Adventure Client v' +
             ((CCAW.config && CCAW.config.version) || '1.0.0'));
+
+        /* Estado del servicio de cuentas (wakeup de la API de auth). */
+        var authEl = $('auth-state');
+        if (authEl) {
+            var wakeMap = {
+                waking: 'settings.net.authWaking',
+                online: 'settings.net.authOnline',
+                retrying: 'settings.net.authRetrying'
+            };
+            var wst = CCAW.auth.wakeState;
+            this._setText(authEl,
+                wakeMap[wst] ? this.str(wakeMap[wst]) : '\u2014');
+        }
     };
 
     CCAUI.prototype._colorInputsOk = function () {
@@ -3137,6 +3223,10 @@
             ]);
         });
 
+        /* Estado del servicio de cuentas en vivo (wakeup con reintentos):
+         * solo actualiza texto informativo, nunca bloquea los menús. */
+        CCAW.auth.addWakeListener(function () { self._syncRuntimeInfo(); });
+
         /* Utilidades globales */
         this._initOrientation();
         this._initFullscreen();
@@ -3154,7 +3244,7 @@
     CCAW.ui = new CCAUI();
 })(this);
 
-/* 11-game.js — Sesión de juego del cliente web.
+/* 11-game.js — Sesión de juego del cliente.
  *
  * Flujo completo al entrar a un servidor:
  *   1. WakeUp a la API (POST 0x00; resultado ignorado).
@@ -3591,7 +3681,7 @@
     CCAW.game = new CCAGame();
 })(this);
 
-/* 12-main.js — Arranque del cliente web (compatible con DOMContentLoaded
+/* 12-main.js — Arranque del cliente (compatible con DOMContentLoaded
  * de navegadores modernos y onload de navegadores ES3). */
 (function (window) {
     'use strict';
