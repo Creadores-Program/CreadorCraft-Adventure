@@ -14,7 +14,8 @@
  *   07-store.js     - Persistencia: IndexedDB > localStorage > sessionStorage/cookies > memoria
  *   08-audio.js     - Clic de UI + música del menú (.ogg con respaldo silencioso)
  *   09-theme.js     - Tema medieval + colores personalizables (input color + hex ES3)
- *   10-ui.js        - Pantallas, splash, menús, modal, orientación, pantalla completa
+ *   10-ui.js        - Pantallas, splash, menús, Configuración por categorías,
+ *                      modal, orientación, pantalla completa
  *   11-game.js      - Sesión de juego: glue de red <-> motor RetroDual2D (desacoplado)
  *   12-main.js      - Arranque
  *   13-cinematics.js - Cinemáticas de fondo del menú (precarga + rotación 2 min)
@@ -534,6 +535,12 @@
     var CCAW = window.CCAW;
 
     function getWSCtor() {
+        /* Modo de conexión (Configuración): "native" usa SOLO el
+         * constructor estándar; "auto" mantiene la cadena de respaldo. */
+        var st = window.CCAW && window.CCAW.theme && window.CCAW.theme.settings;
+        if (st && st.wsMode === 'native') {
+            return window.WebSocket || null;
+        }
         return window.WebSocket || window.webkitWebSocket || window.MozWebSocket ||
                window.OWebSocket || window.msWebSocket || null;
     }
@@ -548,6 +555,16 @@
 
     CCAWS.prototype.isSupported = function () {
         return getWSCtor() !== null;
+    };
+
+    /** Nombre del constructor disponible (informativo, para la UI). */
+    CCAWS.prototype.ctorName = function () {
+        if (window.WebSocket) { return 'WebSocket'; }
+        if (window.webkitWebSocket) { return 'webkitWebSocket'; }
+        if (window.MozWebSocket) { return 'MozWebSocket'; }
+        if (window.OWebSocket) { return 'OWebSocket'; }
+        if (window.msWebSocket) { return 'msWebSocket'; }
+        return '';
     };
 
     /** ¿Puede este navegador transportar datos BINARIOS por WebSocket? */
@@ -1317,6 +1334,20 @@
         }
     };
 
+    /** Nivel de persistencia activo (para la UI de Configuración). */
+    CCAStore.prototype.tierName = function () {
+        return this.tier;
+    };
+
+    /** ¿Cuántas claves conocidas hay guardadas? (UI: datos locales). */
+    CCAStore.prototype.count = function () {
+        var n = 0, i;
+        for (i = 0; i < KEYS.length; i++) {
+            if (this.memory['cca.web.' + KEYS[i]] !== undefined) { n++; }
+        }
+        return n;
+    };
+
     CCAW.store = new CCAStore();
 })(this);
 
@@ -1378,6 +1409,28 @@
         } catch (e) { /* IE antiguo */ }
     };
 
+    /** Volumen 0..1 de un canal ("musicVol"|"clickVol") con respaldo. */
+    CCAAudio.prototype._vol = function (which) {
+        var st = CCAW.theme && CCAW.theme.settings;
+        var def = which === 'musicVol' ? 65 : 100;
+        var v = st ? st[which] : def;
+        if (typeof v !== 'number' || isNaN(v) || v < 0 || v > 100) { v = def; }
+        return v / 100;
+    };
+
+    /** Silencio total (ajuste muteAll): apaga música y clics. */
+    CCAAudio.prototype._muted = function () {
+        var st = CCAW.theme && CCAW.theme.settings;
+        return !!(st && st.muteAll);
+    };
+
+    /** Aplica el volumen de la música ya reproducida (cambio en vivo). */
+    CCAAudio.prototype.applyVolumes = function () {
+        var m = this.menuAudio;
+        if (!m || m._ccaw_dead || this._muted()) { return; }
+        try { m.volume = this._vol('musicVol'); } catch (e) { }
+    };
+
     /** Desbloqueo en el primer gesto del usuario (sin trucos anti-autoplay). */
     CCAAudio.prototype.initUnlock = function () {
         var self = this;
@@ -1408,7 +1461,8 @@
         }
         var a = this._clickAudio;
         if (!a || a._ccaw_dead) { return; }
-        try { a.volume = 1; } catch (e) { }
+        if (this._muted()) { return; }
+        try { a.volume = this._vol('clickVol'); } catch (e) { }
         try { a.currentTime = 0; } catch (e) { }
         try {
             var p = a.play();
@@ -1438,7 +1492,8 @@
         this._unduckTimer = null;
         if (!m || m._ccaw_dead || !this._musicWanted) { return; }
         if (this._unduckFade) { window.clearInterval(this._unduckFade); }
-        var vol = 0.12, target = 0.65, step = (target - 0.12) / 10;
+        var vol = 0.12, target = this._vol('musicVol'), step = (target - 0.12) / 10;
+        if (target <= 0.12) { target = 0.12; }
         this._unduckFade = window.setInterval(function () {
             vol += step;
             if (vol >= target) {
@@ -1455,6 +1510,7 @@
         var self = this;
         this._musicWanted = true;
         if (!this.enabled) { return; }
+        if (this._muted()) { return; }
         if (this.menuFading) { return; }
         if (!this.menuAudio) {
             var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
@@ -1485,7 +1541,7 @@
     CCAAudio.prototype._fadeIn = function () {
         var self = this, a = this.menuAudio;
         if (!a || this._fadeTimer) { return; }
-        var vol = 0.0, target = 0.65;
+        var vol = 0.0, target = this._vol('musicVol');
         this._fadeTimer = window.setInterval(function () {
             if (!self._musicWanted) {
                 window.clearInterval(self._fadeTimer);
@@ -1555,7 +1611,9 @@
     var DEFAULTS = {
         frame: '#6B4E2E',    /* roble curado */
         button: '#3A2B18',  /* madera oscura */
-        ent: 'red'          /* Entertainment: rojo heráldico */
+        ent: 'red',         /* Entertainment: rojo heráldico */
+        musicVol: 65,       /* % de la música del menú (antes 0.65 fijo) */
+        clickVol: 100       /* % del clic de UI */
     };
 
     /* Muestras medievales predefinidas (respaldo sin input type=color). */
@@ -1575,7 +1633,12 @@
             frame: DEFAULTS.frame,
             button: DEFAULTS.button,
             ent: DEFAULTS.ent,
-            music: true
+            music: true,
+            musicVol: DEFAULTS.musicVol,
+            clickVol: DEFAULTS.clickVol,
+            muteAll: false,      /* silencio total (música + clics) */
+            cinematics: true,    /* cinemáticas de fondo de los menús */
+            wsMode: 'auto'       /* 'auto' (cadena con respaldo) | 'native' */
         };
         this.colorInputSupported = false;
     }
@@ -1606,12 +1669,22 @@
     };
 
     CCATheme.prototype._valid = function (k) {
-        return k === 'frame' || k === 'button' || k === 'ent' || k === 'music';
+        return k === 'frame' || k === 'button' || k === 'ent' ||
+               k === 'music' || k === 'musicVol' || k === 'clickVol' ||
+               k === 'muteAll' || k === 'cinematics' || k === 'wsMode';
     };
 
     CCATheme.prototype._sanitize = function (k, v) {
+        var n;
         if (k === 'ent') { return v === 'green' ? 'green' : 'red'; }
         if (k === 'music') { return v === 'false' ? false : true; }
+        if (k === 'musicVol' || k === 'clickVol') {
+            n = parseInt(v, 10);
+            if (isNaN(n) || n < 0 || n > 100) { n = DEFAULTS[k]; }
+            return n;
+        }
+        if (k === 'muteAll' || k === 'cinematics') { return v === 'true' ? true : false; }
+        if (k === 'wsMode') { return v === 'native' ? 'native' : 'auto'; }
         return this.validHex(v) ? this.normalizeHex(v) : DEFAULTS[k];
     };
 
@@ -1689,9 +1762,28 @@
             '.cc-panel-title { color: ' + frameLight + ' !important; }\n' +
             '.server-entry { border-color: ' + frameDark + ' !important; background-color: ' + frameDark + ' !important; }\n' +
             '#btn-fullscreen { border-color: ' + frameLight + ' !important; }\n' +
-            '.load-stage.active .stage-mark { border-color: ' + frameLight + ' !important; }';
+            '.load-stage.active .stage-mark { border-color: ' + frameLight + ' !important; }\n' +
+            '.settings-cat { border-color: ' + frameDark + ' !important; }\n' +
+            '.settings-cat.active { border-color: ' + frameLight + ' !important; color: ' + frameLight + ' !important; }\n' +
+            '.vol-seg { border-color: ' + frameDark + ' !important; }\n' +
+            '.vol-seg.on { background-color: ' + frameLight + ' !important; }\n' +
+            '.settings-state { border-color: ' + frameDark + ' !important; }';
         this._writeStyle(css);
         this.persist();
+    };
+
+    /** Restablece TODOS los ajustes (colores, audio, cinemáticas, red). */
+    CCATheme.prototype.resetAll = function () {
+        this.settings.frame = DEFAULTS.frame;
+        this.settings.button = DEFAULTS.button;
+        this.settings.ent = DEFAULTS.ent;
+        this.settings.music = true;
+        this.settings.musicVol = DEFAULTS.musicVol;
+        this.settings.clickVol = DEFAULTS.clickVol;
+        this.settings.muteAll = false;
+        this.settings.cinematics = true;
+        this.settings.wsMode = 'auto';
+        this.apply();
     };
 
     /** Restablece y limpia los estilos dinámicos. */
@@ -1722,7 +1814,11 @@
     CCATheme.prototype.persist = function () {
         var s = this.settings;
         var value = 'frame:' + s.frame + ' button:' + s.button +
-                    ' ent:' + s.ent + ' music:' + (s.music ? 'true' : 'false');
+                    ' ent:' + s.ent + ' music:' + (s.music ? 'true' : 'false') +
+                    ' musicVol:' + s.musicVol + ' clickVol:' + s.clickVol +
+                    ' muteAll:' + (s.muteAll ? 'true' : 'false') +
+                    ' cinematics:' + (s.cinematics ? 'true' : 'false') +
+                    ' wsMode:' + s.wsMode;
         CCAW.store.set('settings', value);
     };
 
@@ -1763,11 +1859,22 @@
 
     function $(id) { return window.document.getElementById(id); }
 
+    /* Categorías de Configuración (paneles izquierdo/derecho). */
+    var SETTINGS_CATS = ['personalization', 'audio', 'display', 'network', 'about'];
+
+    /* Pantallas donde la cinemática sigue de fondo. */
+    function isMenuScreen(id) {
+        return id === 'screen-menu' || id === 'screen-play' ||
+               id === 'screen-settings' || id === 'screen-account' ||
+               id === 'screen-servers';
+    }
+
     function CCAUI() {
         this.currentScreen = 'screen-splash';
         this.splashDone = false;
         this._animTimers = [];
         this._swatchTarget = 'frame';
+        this._settingsCat = 'personalization';
         this._modalCb = null;
         this._fsPoll = null;
         this._orPoll = null;
@@ -1808,13 +1915,8 @@
          * (carga de servidor/juego), stop() oculta la capa y limpia
          TODOS sus timers (13-cinematics.js). */
         if (CCAW.cinematics) {
-            if (id === 'screen-menu' || id === 'screen-play' ||
-                id === 'screen-settings' || id === 'screen-account' ||
-                id === 'screen-servers') {
-                CCAW.cinematics.start();
-            } else {
-                CCAW.cinematics.stop();
-            }
+            if (isMenuScreen(id)) { CCAW.cinematics.start(); }
+            else { CCAW.cinematics.stop(); }
         }
         /* Recentrar/ajustar al tamaño de ventana de la pantalla mostrada. */
         this._fixCentering();
@@ -2191,6 +2293,18 @@
 
     /* ================= Ajustes ================= */
 
+    /** Escribe texto en un elemento (textContent ES3 con respaldo). */
+    CCAUI.prototype._setText = function (el, txt) {
+        if (!el) { return; }
+        if (typeof el.textContent === 'string') { el.textContent = txt; }
+        else { el.innerHTML = txt; }
+    };
+
+    /** Texto Sí/No de un interruptor. */
+    CCAUI.prototype._onOff = function (val) {
+        return this.str(val ? 'settings.on' : 'settings.off');
+    };
+
     CCAUI.prototype._syncSettingsUI = function () {
         var s = CCAW.theme.settings;
         var f = $('color-frame'), b = $('color-button');
@@ -2199,12 +2313,92 @@
         if (b && this._colorInputsOk(b)) { b.value = s.button; }
         if (hf) { hf.value = s.frame; }
         if (hb) { hb.value = s.button; }
-        var btnMusic = $('btn-music-toggle');
-        if (btnMusic) {
-            var v = s.music ? this.str('settings.on') : this.str('settings.off');
-            if (typeof btnMusic.textContent === 'string') { btnMusic.textContent = v; }
-            else { btnMusic.innerHTML = v; }
+
+        /* Interruptores (texto Sí/No). */
+        this._setText($('btn-music-toggle'), this._onOff(s.music));
+        this._setText($('btn-muteall-toggle'), this._onOff(s.muteAll));
+        this._setText($('btn-cinematics-toggle'), this._onOff(s.cinematics));
+
+        /* Modo WebSocket. */
+        this._setText($('btn-wsmode-toggle'),
+            this.str(s.wsMode === 'native' ? 'settings.net.wsNative' : 'settings.net.wsAuto'));
+
+        /* Barras de volumen (segmentos encendidos). */
+        this._syncVolUI();
+
+        /* Vista previa: color de "Entertainment". */
+        var pv = $('preview-ent');
+        if (pv) {
+            try { pv.style.color = s.ent === 'green' ? '#2FA84F' : '#C1352D'; } catch (e) { }
         }
+
+        /* Datos vivos de Red y almacenamiento / Pantalla. */
+        this._syncRuntimeInfo();
+    };
+
+    /** Refresca las barras de volumen (10 segmentos, paso 10%). */
+    CCAUI.prototype._syncVolUI = function () {
+        var s = CCAW.theme.settings;
+        this._fillVolBar($('vol-music-bar'), s.musicVol);
+        this._fillVolBar($('vol-click-bar'), s.clickVol);
+    };
+
+    CCAUI.prototype._fillVolBar = function (bar, vol) {
+        if (!bar) { return; }
+        var segs, i, on;
+        on = Math.round(vol / 10);
+        segs = bar.childNodes;
+        for (i = 0; i < segs.length; i++) {
+            if (segs[i].nodeType === 1) {
+                segs[i].className = (i < on) ? 'vol-seg on' : 'vol-seg';
+            }
+        }
+    };
+
+    /** Fila de pantalla completa (estado + botón solo en ventana). */
+    CCAUI.prototype._syncFsRow = function () {
+        var fs = this._isFullscreen();
+        this._setText($('fs-state'),
+            this.str(fs ? 'settings.display.fullscreen' : 'settings.display.windowed'));
+        var goFs = $('btn-settings-fullscreen');
+        if (goFs) {
+            goFs.style.display = fs ? 'none' : 'inline-block';
+        }
+    };
+
+    /** Estados informativos: pantalla completa, WebSocket, almacenamiento. */
+    CCAUI.prototype._syncRuntimeInfo = function () {
+        /* Pantalla completa (estado + botón visible solo en ventana). */
+        this._syncFsRow();
+
+        /* WebSocket: constructor disponible + conexión. */
+        var wsEl = $('ws-state');
+        if (wsEl) {
+            var txt;
+            if (!CCAW.ws.isSupported()) {
+                txt = this.str('settings.net.unsupported');
+            } else {
+                txt = CCAW.ws.ctorName() +
+                    (CCAW.ws.isConnected() ? ' \u2014 ' + this.str('settings.net.connected') : '');
+            }
+            this._setText(wsEl, txt);
+        }
+
+        /* Almacenamiento: nivel activo + entradas guardadas. */
+        var tierEl = $('store-tier');
+        if (tierEl) {
+            var map = { indexeddb: 'IndexedDB', localstorage: 'localStorage',
+                        sessionstorage: 'sessionStorage', cookies: 'cookies',
+                        memory: 'memory', none: '\u2014' };
+            this._setText(tierEl, map[CCAW.store.tier] || CCAW.store.tier);
+        }
+        this._setText($('store-entries'),
+            this.str('settings.net.entries').replace('%s', String(CCAW.store.count())));
+
+        /* Versión en Acerca de. */
+        this._setText($('about-version'),
+            'CreadorCraft Adventure Web Client v' +
+            ((CCAW.config && CCAW.config.version) || '1.0.0'));
     };
 
     CCAUI.prototype._colorInputsOk = function () {
@@ -2313,6 +2507,166 @@
                 { label: this.str('common.accept'), primary: true, fn: null }
             ]);
         });
+
+        /* ---- Categorías (panel izquierdo): alternar panel de opciones ---- */
+        var cats = SETTINGS_CATS;
+        var i;
+        for (i = 0; i < cats.length; i++) {
+            (function (cat) {
+                var el = $('setcat-' + cat);
+                if (!el) { return; }
+                on(el, 'click', function (ev) {
+                    preventDefault(ev);
+                    CCAW.audio.playClick();
+                    self._showSettingsCat(cat);
+                });
+            })(cats[i]);
+        }
+        this._showSettingsCat(this._settingsCat);
+
+        /* ---- Audio: barras de volumen ES3 (10 segmentos clicables) ---- */
+        this._buildVolBar('music');
+        this._buildVolBar('click');
+
+        this.bindBtn('btn-muteall-toggle', function () {
+            var st = CCAW.theme.settings;
+            st.muteAll = !st.muteAll;
+            CCAW.theme.persist();
+            if (st.muteAll) {
+                CCAW.audio.stopMenuMusic();
+            } else if (st.music) {
+                CCAW.audio.startMenuMusic();
+            }
+            this._syncSettingsUI();
+        });
+
+        /* ---- Pantalla y controles ---- */
+        this.bindBtn('btn-settings-fullscreen', function () {
+            this._requestFullscreen();
+        });
+
+        this.bindBtn('btn-cinematics-toggle', function () {
+            var st = CCAW.theme.settings;
+            st.cinematics = !st.cinematics;
+            CCAW.theme.persist();
+            if (!st.cinematics) {
+                if (CCAW.cinematics) { CCAW.cinematics.stop(); }
+            } else if (isMenuScreen(this.currentScreen) && CCAW.cinematics) {
+                CCAW.cinematics.start();
+            }
+            this._syncSettingsUI();
+        });
+
+        /* ---- Red y almacenamiento ---- */
+        this.bindBtn('btn-wsmode-toggle', function () {
+            var st = CCAW.theme.settings;
+            st.wsMode = (st.wsMode === 'native') ? 'auto' : 'native';
+            CCAW.theme.persist();
+            this._syncSettingsUI();
+        });
+
+        this.bindBtn('btn-clear-store', function () {
+            this.modal(this.str('settings.net.clearCache'), this.str('settings.net.clearConfirm'), [
+                { label: this.str('common.delete'), primary: true, fn: function () {
+                    self._clearLocalData();
+                } },
+                { label: this.str('common.cancel'), fn: null }
+            ]);
+        });
+    };
+
+    /** Cambia la categoría activa de Configuración (marcado + panel). */
+    CCAUI.prototype._showSettingsCat = function (cat) {
+        this._settingsCat = cat;
+        var i, btn, pane;
+        for (i = 0; i < SETTINGS_CATS.length; i++) {
+            btn = $('setcat-' + SETTINGS_CATS[i]);
+            pane = $('setpane-' + SETTINGS_CATS[i]);
+            if (btn) {
+                btn.className = 'settings-cat' +
+                    (SETTINGS_CATS[i] === cat ? ' active' : '');
+            }
+            if (pane) {
+                pane.className = 'settings-pane' +
+                    (SETTINGS_CATS[i] === cat ? ' active' : '');
+            }
+        }
+        /* Refresca los datos vivos de la categoría mostrada. */
+        this._syncSettingsUI();
+    };
+
+    /** Construye la barra de volumen de 10 segmentos (una sola vez). */
+    CCAUI.prototype._buildVolBar = function (kind) {
+        var bar = $('vol-' + kind + '-bar');
+        if (bar && !bar._ccawBuilt) {
+            bar._ccawBuilt = true;
+            var self = this;
+            var i;
+            for (i = 0; i < 10; i++) {
+                (function (seg) {
+                    var el = window.document.createElement('div');
+                    el.className = 'vol-seg';
+                    on(el, 'click', function (ev) {
+                        preventDefault(ev);
+                        CCAW.audio.playClick();
+                        self._setVol(kind, (seg + 1) * 10);
+                    });
+                    bar.appendChild(el);
+                })(i);
+            }
+        }
+        var self2 = this;
+        this.bindBtn('vol-' + kind + '-minus', function () {
+            self2._setVol(kind, self2._volOf(kind) - 10);
+        });
+        this.bindBtn('vol-' + kind + '-plus', function () {
+            self2._setVol(kind, self2._volOf(kind) + 10);
+        });
+    };
+
+    CCAUI.prototype._volOf = function (kind) {
+        var st = CCAW.theme.settings;
+        return kind === 'music' ? st.musicVol : st.clickVol;
+    };
+
+    /** Fija el volumen (0..100), persiste y aplica en vivo. */
+    CCAUI.prototype._setVol = function (kind, v) {
+        if (v < 0) { v = 0; }
+        if (v > 100) { v = 100; }
+        CCAW.theme.settings[kind === 'music' ? 'musicVol' : 'clickVol'] = v;
+        CCAW.theme.persist();
+        this._syncVolUI();
+        /* Feedback inmediato al ajustar. */
+        if (kind === 'music') {
+            CCAW.audio.applyVolumes();
+        }
+    };
+
+    /** Borra los datos locales (ajustes, servidores, cuenta) tras confirmar. */
+    CCAUI.prototype._clearLocalData = function () {
+        var keys = ['settings', 'servers', 'account'];
+        var i;
+        for (i = 0; i < keys.length; i++) { CCAW.store.remove(keys[i]); }
+
+        /* Estado en memoria: cuenta y servidores fuera; ajustes por defecto. */
+        this.account.username = null;
+        this.account.token = null;
+        this.servers = [];
+        CCAW.audio.enabled = true;
+        CCAW.theme.resetAll();
+
+        /* Música y cinemáticas según los valores por defecto. */
+        CCAW.audio.stopMenuMusic();
+        CCAW.audio.startMenuMusic();
+        if (isMenuScreen(this.currentScreen) && CCAW.cinematics) {
+            if (CCAW.theme.settings.cinematics) { CCAW.cinematics.start(); }
+        }
+
+        this._syncAccountUI();
+        this._syncSettingsUI();
+        this.modal(this.str('settings.net.cache'), this.str('settings.net.clearDone'), [
+            { label: this.str('common.accept'), primary: true, fn: null }
+        ]);
     };
 
     /* ================= Cuenta ================= */
@@ -2692,6 +3046,8 @@
         } else {
             btn.className = 'fs-visible';
         }
+        /* Fila de Configuración > Pantalla y controles. */
+        this._syncFsRow();
     };
 
     CCAUI.prototype._initFullscreen = function () {
@@ -3589,6 +3945,9 @@
     CCACinematics.prototype.start = function () {
         var self = this;
         if (this.active) { return; }
+        /* Ajuste de usuario (Configuración > Pantalla y controles). */
+        var st = CCAW.theme && CCAW.theme.settings;
+        if (st && st.cinematics === false) { return; }
         var c = window.document.getElementById('cinematics');
         if (!c) { return; }   /* plantilla sin cinemáticas: no-op seguro */
         this.container = c;

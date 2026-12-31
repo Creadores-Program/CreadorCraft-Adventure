@@ -253,6 +253,147 @@ img { -ms-interpolation-mode: bicubic; }
     -ms-interpolation-mode: bicubic;
 }
 
+/* ---------- Configuración: categorías + opciones (dos paneles) ---------- */
+/* Panel izquierdo = categorías; panel derecho = opciones de la categoría
+ * activa. Distribución con display:table/table-cell (CSS 2009: sin
+ * flexbox ni grid). En pantallas estrechas las categorías pasan a ser
+ * una fila horizontal (media query 2009-safe). */
+.settings-body { max-width: 900px; }
+.settings-cols {
+    display: table;
+    width: 100%;
+}
+.settings-cats {
+    display: table-cell;
+    vertical-align: top;
+    width: 172px;
+    padding-right: 14px;
+}
+.settings-opts {
+    display: table-cell;
+    vertical-align: top;
+    border-left: 2px solid #3A2B18;
+    padding-left: 16px;
+}
+.settings-cat {
+    display: block;
+    margin: 0 0 6px 0;
+    padding: 8px 10px;
+    border: 2px solid #3A2B18;
+    background: #241B10;
+    color: #B8AE98;
+    font-size: 15px;
+    line-height: 18px;
+    text-align: center;
+    cursor: pointer;
+    -webkit-border-radius: 6px;
+    -moz-border-radius: 6px;
+    border-radius: 6px;
+    zoom: 1;
+}
+.settings-cat:hover { border-color: #C9A227; color: #EDE0C8; }
+.settings-cat.active {
+    border-color: #C9A227;
+    color: #C9A227;
+    background: #2E2213;
+    font-weight: bold;
+}
+.settings-pane { display: none; }
+.settings-pane.active { display: block; }
+.settings-pane .cc-text { word-wrap: break-word; }
+
+/* Vista previa de personalización (usa .cc-frame/.cc-btn reales:
+ * hereda los colores activos del tema automáticamente). */
+.settings-preview {
+    text-align: center;
+    margin: 4px 0 8px 0;
+}
+.settings-preview .preview-frame {
+    display: inline-block;
+    padding: 12px 20px;
+    min-width: 220px;
+    text-align: center;
+}
+.settings-preview .preview-frame .cc-panel-title {
+    font-size: 18px;
+    margin: 0 0 6px 0;
+    padding: 0 0 6px 0;
+}
+.settings-preview-ent {
+    font-size: 15px;
+    font-weight: bold;
+    letter-spacing: 2px;
+    margin: 0 0 10px 0;
+}
+.settings-preview .cc-btn { min-width: 120px; }
+
+/* Barras de volumen ES3: 10 segmentos clicables (sin input range). */
+.vol-row {
+    text-align: left;
+    margin: 4px 0 14px 0;
+}
+.vol-btn { min-width: 34px; }
+.vol-bar {
+    display: inline-block;
+    vertical-align: middle;
+    zoom: 1;
+    margin: 0 8px;
+}
+.vol-seg {
+    display: inline-block;
+    vertical-align: middle;
+    zoom: 1;
+    width: 14px;
+    height: 22px;
+    margin: 0 1px;
+    border: 1px solid #6B4E2E;
+    background: #241B10;
+    cursor: pointer;
+}
+.vol-seg.on { background: #C9A227; }
+.vol-seg:hover { border-color: #C9A227; }
+
+/* Estado informativo (pantalla completa, red, almacenamiento) */
+.settings-state {
+    display: inline-block;
+    margin: 2px 0 12px 0;
+    padding: 4px 10px;
+    border: 2px solid #3A2B18;
+    background: #241B10;
+    color: #EDE0C8;
+    font-size: 14px;
+    line-height: 18px;
+    word-wrap: break-word;
+    -webkit-border-radius: 4px;
+    -moz-border-radius: 4px;
+    border-radius: 4px;
+    zoom: 1;
+}
+
+/* Pantallas estrechas/horizontales pequeñas: sin desbordes.
+ * Las categorías se vuelven una fila horizontal que envuelve. */
+@media all and (max-width: 620px) {
+    .settings-cols, .settings-cats, .settings-opts {
+        display: block;
+        width: auto;
+    }
+    .settings-opts {
+        border-left: none;
+        border-top: 2px solid #3A2B18;
+        padding-left: 0;
+        padding-top: 12px;
+        margin-top: 10px;
+    }
+    .settings-cat {
+        display: inline-block;
+        margin: 0 3px 6px 3px;
+        padding: 6px 8px;
+        font-size: 13px;
+    }
+    .settings-body { padding: 8px; }
+    .vol-seg { width: 11px; height: 18px; }
+}
+
 /* ---------- Pantalla de carga / menú ---------- */
 .title-img {
     display: block;
@@ -613,47 +754,164 @@ img { -ms-interpolation-mode: bicubic; }
         </div>
     </div>
 
-    <!-- Configuración -->
+    <!-- Configuración: panel izquierdo de categorías + panel derecho
+         de opciones (10-ui.js alterna .settings-pane activo). -->
     <div id="screen-settings" class="screen">
         <div class="panel-topbar">
             <div class="cc-btn cc-btn-small cc-btn-back" id="btn-settings-back">&larr; Voltar</div>
         </div>
-        <div class="panel-body">
+        <div class="panel-body settings-body">
             <div class="cc-frame">
                 <div class="cc-panel-title">Configurações</div>
+                <div class="settings-cols">
 
-                <div class="cc-label">Cor da moldura</div>
-                <div class="cc-color-row">
-                    <span class="cc-color-cell"><input type="color" class="cc-color-input" id="color-frame" value="#6B4E2E"></span>
-                    <input type="text" class="cc-input cc-hex" id="hex-frame" maxlength="7" value="#6B4E2E" title="Código hexadecimal (#RRGGBB)">
-                    <div class="cc-btn cc-btn-small" id="btn-hex-frame">Aplicar</div>
-                </div>
+                    <!-- Panel izquierdo: categorías -->
+                    <div class="settings-cats">
+                        <div class="settings-cat active" id="setcat-personalization">Personalização</div>
+                        <div class="settings-cat" id="setcat-audio">Áudio</div>
+                        <div class="settings-cat" id="setcat-display">Tela e controles</div>
+                        <div class="settings-cat" id="setcat-network">Rede e armazenamento</div>
+                        <div class="settings-cat" id="setcat-about">Sobre</div>
+                    </div>
 
-                <div class="cc-label">Cor dos botões</div>
-                <div class="cc-color-row">
-                    <span class="cc-color-cell"><input type="color" class="cc-color-input" id="color-button" value="#3A2B18"></span>
-                    <input type="text" class="cc-input cc-hex" id="hex-button" maxlength="7" value="#3A2B18" title="Código hexadecimal (#RRGGBB)">
-                    <div class="cc-btn cc-btn-small" id="btn-hex-button">Aplicar</div>
-                </div>
+                    <!-- Panel derecho: opciones de la categoría activa -->
+                    <div class="settings-opts">
 
-                <div class="cc-label">Amostras rápidas</div>
-                <div class="cc-swatches" id="swatches"></div>
+                        <!-- Personalización -->
+                        <div class="settings-pane active" id="setpane-personalization">
+                            <div class="cc-label">Cor da moldura</div>
+                            <div class="cc-color-row">
+                                <span class="cc-color-cell"><input type="color" class="cc-color-input" id="color-frame" value="#6B4E2E"></span>
+                                <input type="text" class="cc-input cc-hex" id="hex-frame" maxlength="7" value="#6B4E2E" title="Código hexadecimal (#RRGGBB)">
+                                <div class="cc-btn cc-btn-small" id="btn-hex-frame">Aplicar</div>
+                            </div>
 
-                <div class="cc-label">Cor de “Entertainment”</div>
-                <div class="cc-color-row" id="ent-color-row">
-                    <span class="cc-text">Vermelho</span>
-                    <div class="cc-btn cc-btn-small" id="btn-ent-red" style="border-color:#C1352D;color:#E88;">&#9679;</div>
-                    <span class="cc-text" style="margin-left:14px;">Verde</span>
-                    <div class="cc-btn cc-btn-small" id="btn-ent-green" style="border-color:#2FA84F;color:#8C8;">&#9679;</div>
-                </div>
+                            <div class="cc-label">Cor dos botões</div>
+                            <div class="cc-color-row">
+                                <span class="cc-color-cell"><input type="color" class="cc-color-input" id="color-button" value="#3A2B18"></span>
+                                <input type="text" class="cc-input cc-hex" id="hex-button" maxlength="7" value="#3A2B18" title="Código hexadecimal (#RRGGBB)">
+                                <div class="cc-btn cc-btn-small" id="btn-hex-button">Aplicar</div>
+                            </div>
 
-                <div class="cc-label">Música do menu</div>
-                <div class="cc-color-row">
-                    <div class="cc-btn cc-btn-small" id="btn-music-toggle">Sim</div>
-                </div>
+                            <div class="cc-label">Amostras rápidas</div>
+                            <div class="cc-swatches" id="swatches"></div>
 
-                <div style="text-align:center; margin-top:16px;">
-                    <div class="cc-btn cc-btn-small" id="btn-settings-reset">Restaurar cores padrão</div>
+                            <div class="cc-label">Cor de “Entertainment”</div>
+                            <div class="cc-color-row" id="ent-color-row">
+                                <span class="cc-text">Vermelho</span>
+                                <div class="cc-btn cc-btn-small" id="btn-ent-red" style="border-color:#C1352D;color:#E88;">&#9679;</div>
+                                <span class="cc-text" style="margin-left:14px;">Verde</span>
+                                <div class="cc-btn cc-btn-small" id="btn-ent-green" style="border-color:#2FA84F;color:#8C8;">&#9679;</div>
+                            </div>
+
+                            <div class="cc-label">Pré-visualização</div>
+                            <div class="settings-preview">
+                                <div class="cc-frame preview-frame">
+                                    <div class="cc-panel-title">CreadorCraft Adventure</div>
+                                    <div class="settings-preview-ent" id="preview-ent">Entertainment</div>
+                                    <div class="cc-btn" id="preview-btn">Jogar</div>
+                                </div>
+                            </div>
+                            <div class="cc-text">É assim que a interface do jogo ficará.</div>
+
+                            <div style="text-align:center; margin-top:16px;">
+                                <div class="cc-btn cc-btn-small" id="btn-settings-reset">Restaurar cores padrão</div>
+                            </div>
+                        </div>
+
+                        <!-- Audio -->
+                        <div class="settings-pane" id="setpane-audio">
+                            <div class="cc-label">Volume da música do menu</div>
+                            <div class="vol-row">
+                                <div class="cc-btn cc-btn-small vol-btn" id="vol-music-minus">&minus;</div>
+                                <div class="vol-bar" id="vol-music-bar"></div>
+                                <div class="cc-btn cc-btn-small vol-btn" id="vol-music-plus">+</div>
+                            </div>
+
+                            <div class="cc-label">Volume do clique da interface</div>
+                            <div class="vol-row">
+                                <div class="cc-btn cc-btn-small vol-btn" id="vol-click-minus">&minus;</div>
+                                <div class="vol-bar" id="vol-click-bar"></div>
+                                <div class="cc-btn cc-btn-small vol-btn" id="vol-click-plus">+</div>
+                            </div>
+
+                            <div class="cc-label">Música do menu</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small" id="btn-music-toggle">Sim</div>
+                            </div>
+
+                            <div class="cc-label">Silêncio total</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small" id="btn-muteall-toggle">Não</div>
+                            </div>
+                            <div class="cc-text">Desliga a música do menu e todos os sons da interface.</div>
+                        </div>
+
+                        <!-- Pantalla y controles -->
+                        <div class="settings-pane" id="setpane-display">
+                            <div class="cc-label">Tela cheia</div>
+                            <div class="settings-state" id="fs-state">Janela</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small" id="btn-settings-fullscreen">Entrar em tela cheia</div>
+                            </div>
+
+                            <div class="cc-label">Orientação</div>
+                            <div class="settings-state">Paisagem (bloqueada)</div>
+
+                            <div class="cc-label">Cinemáticas de fundo</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small" id="btn-cinematics-toggle">Sim</div>
+                            </div>
+                            <div class="cc-text">Cenas animadas do mundo atrás dos menus.</div>
+                        </div>
+
+                        <!-- Red y almacenamiento -->
+                        <div class="settings-pane" id="setpane-network">
+                            <div class="cc-label">Conexão WebSocket</div>
+                            <div class="settings-state" id="ws-state">&mdash;</div>
+
+                            <div class="cc-label">Modo de conexão</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small" id="btn-wsmode-toggle">Automático (com respaldo)</div>
+                            </div>
+
+                            <div class="cc-label">Armazenamento local</div>
+                            <div class="settings-state" id="store-tier">&mdash;</div>
+
+                            <div class="cc-label">Dados salvos</div>
+                            <div class="settings-state" id="store-entries">&mdash;</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small cc-btn-danger" id="btn-clear-store">Apagar dados locais</div>
+                            </div>
+                        </div>
+
+                        <!-- Acerca de -->
+                        <div class="settings-pane" id="setpane-about">
+                            <div class="cc-label">Versão</div>
+                            <div class="settings-state" id="about-version">&mdash;</div>
+
+                            <div class="cc-label">Créditos</div>
+                            <div class="cc-text">
+                                <span class="cc-text-strong">Design gráfico:</span> zNOoby, Samurai997, Z.ai<br>
+                                <span class="cc-text-strong">Áudios:</span> Gemini AI<br>
+                                <span class="cc-text-strong">Programação:</span> Trollhunters501, Z.ai, Gemini AI<br>
+                                <span class="cc-text-strong">Organização:</span> Creadores Program Entertainment
+                            </div>
+
+                            <div class="cc-label">Licença</div>
+                            <div class="cc-text">Este projeto está sob a licença MIT.</div>
+
+                            <div class="cc-label">Links oficiais</div>
+                            <div class="cc-text">
+                                <a href="https://github.com/Creadores-Program/CreadorCraft-Adventure" target="_blank" rel="noopener">Repositório no GitHub</a><br>
+                                <a href="https://discord.gg/FQfQQuaTMQ" target="_blank" rel="noopener">Discord oficial</a>
+                            </div>
+
+                            <div class="cc-label">Doações</div>
+                            <div class="cc-text">Todas as doações são destinadas integralmente a melhorar o jogo, manter o servidor oficial, publicar o jogo em plataformas oficiais e beneficiar o projeto. O CreadorCraft Adventure nunca exibirá anúncios irritantes para se financiar.</div>
+                        </div>
+
+                    </div>
                 </div>
             </div>
         </div>
@@ -774,7 +1032,7 @@ window.CCAW_CONFIG = {
     discordBotUrl: "https://discord.com/users/1180242084049985577",
     officialServerUrl: "",
     version: "1.0.0",
-    strings: {"meta.lang":"pt","meta.langName":"Português","app.title":"CreadorCraft Adventure","meta.desc":"Aventura sandbox medieval 2D. Explore, construa e sobreviva com Max.","loading.app":"Carregando...","splash.hint":"Toque para pular","menu.play":"Jogar","menu.settings":"Configurações","menu.account":"Conta","play.official":"Jogar CreadorCraft Adventure","play.community":"Servidores da Comunidade","common.back":"Voltar","common.cancel":"Cancelar","common.accept":"OK","common.save":"Salvar","common.delete":"Excluir","common.edit":"Editar","common.connect":"Conectar","common.add":"Adicionar servidor","common.close":"Fechar","common.yes":"Sim","common.no":"Não","settings.title":"Configurações","settings.appearance":"Aparência","settings.frameColor":"Cor da moldura","settings.buttonColor":"Cor dos botões","settings.entColor":"Cor de “Entertainment”","settings.entGreen":"Verde","settings.entRed":"Vermelho","settings.music":"Música do menu","settings.on":"Sim","settings.off":"Não","settings.hex":"Código hexadecimal (#RRGGBB)","settings.hexApply":"Aplicar","settings.reset":"Restaurar cores padrão","settings.resetDone":"Cores restauradas.","settings.swatches":"Amostras rápidas","account.title":"Conta","account.loggedAs":"Sessão iniciada como:","account.notLogged":"Você não iniciou sessão.","account.codeLabel":"Código de verificação (6 bytes)","account.codeHelp":"Digite os 6 números que o bot do Discord enviou, por exemplo: 12, 34, 56, 78, 90, 11 — ou 12 dígitos hexadecimais.","account.codeInvalid":"Isso não parece um código válido. Use os 6 números que o bot enviou (ex.: 12, 34, 56, 78, 90, 11) ou 12 dígitos hexadecimais.","account.login":"Iniciar sessão","account.logout":"Encerrar sessão","account.discord":"Abrir o bot do Discord para obter seu código","account.loginOk":"Sessão iniciada! Bem-vindo, %s.","account.loginFail":"Código inválido ou expirado.","account.netFail":"Não foi possível contatar o serviço de autenticação. Tente novamente em instantes.","account.logoutOk":"Sessão encerrada.","account.avatar":"Jogador","first.title":"Bem-vindo ao CreadorCraft Adventure!","first.text":"Para jogar online você precisa iniciar sessão com sua conta do Discord. Pode fazer isso agora ou mais tarde pelo menu Conta.","first.action":"Ir para a Conta","first.later":"Mais tarde","servers.title":"Servidores da Comunidade","servers.name":"Nome","servers.address":"Endereço (wss://...)","servers.addTitle":"Adicionar servidor","servers.editTitle":"Editar servidor","servers.empty":"Você ainda não adicionou servidores.","servers.invalid":"Informe um nome válido e um endereço ws:// ou wss://.","servers.confirmDelete":"Excluir o servidor “%s”?","official.soon":"O servidor oficial do CreadorCraft Adventure ainda não está disponível. Você já pode adicionar Servidores da Comunidade e se conectar a eles!","load.connecting":"Conectando ao servidor","load.terrain":"Gerando terreno","load.resources":"Carregando recursos","load.entering":"Entrando!","game.exit":"Menu","game.confirmExit":"Sair deste servidor?","game.engineMissing":"Não foi possível carregar o motor do jogo (RetroDual2D). O menu continua funcionando normalmente.","game.wsUnsupported":"Seu navegador não suporta WebSocket.","game.binUnsupported":"Seu navegador não suporta conexões WebSocket binárias.","game.disconnected":"Desconectado do servidor","game.timeout":"A conexão expirou por inatividade.","game.loginRequired":"Você precisa iniciar sessão para entrar neste servidor.","game.ticketFail":"Não foi possível obter o ticket de acesso. Tente novamente.","orientation":"Gire seu dispositivo para a posição horizontal para jogar.","fullscreen.tip":"Tela cheia","modal.error":"Erro","manifest.name":"CreadorCraft Adventure","manifest.shortName":"CreadorCraft","manifest.description":"Aventura sandbox medieval 2D com um ecossistema cooperativo vivo."}
+    strings: {"meta.lang":"pt","meta.langName":"Português","app.title":"CreadorCraft Adventure","meta.desc":"Aventura sandbox medieval 2D. Explore, construa e sobreviva com Max.","loading.app":"Carregando...","splash.hint":"Toque para pular","menu.play":"Jogar","menu.settings":"Configurações","menu.account":"Conta","play.official":"Jogar CreadorCraft Adventure","play.community":"Servidores da Comunidade","common.back":"Voltar","common.cancel":"Cancelar","common.accept":"OK","common.save":"Salvar","common.delete":"Excluir","common.edit":"Editar","common.connect":"Conectar","common.add":"Adicionar servidor","common.close":"Fechar","common.yes":"Sim","common.no":"Não","settings.title":"Configurações","settings.appearance":"Aparência","settings.frameColor":"Cor da moldura","settings.buttonColor":"Cor dos botões","settings.entColor":"Cor de “Entertainment”","settings.entGreen":"Verde","settings.entRed":"Vermelho","settings.music":"Música do menu","settings.on":"Sim","settings.off":"Não","settings.hex":"Código hexadecimal (#RRGGBB)","settings.hexApply":"Aplicar","settings.reset":"Restaurar cores padrão","settings.resetDone":"Cores restauradas.","settings.swatches":"Amostras rápidas","account.title":"Conta","account.loggedAs":"Sessão iniciada como:","account.notLogged":"Você não iniciou sessão.","account.codeLabel":"Código de verificação (6 bytes)","account.codeHelp":"Digite os 6 números que o bot do Discord enviou, por exemplo: 12, 34, 56, 78, 90, 11 — ou 12 dígitos hexadecimais.","account.codeInvalid":"Isso não parece um código válido. Use os 6 números que o bot enviou (ex.: 12, 34, 56, 78, 90, 11) ou 12 dígitos hexadecimais.","account.login":"Iniciar sessão","account.logout":"Encerrar sessão","account.discord":"Abrir o bot do Discord para obter seu código","account.loginOk":"Sessão iniciada! Bem-vindo, %s.","account.loginFail":"Código inválido ou expirado.","account.netFail":"Não foi possível contatar o serviço de autenticação. Tente novamente em instantes.","account.logoutOk":"Sessão encerrada.","account.avatar":"Jogador","first.title":"Bem-vindo ao CreadorCraft Adventure!","first.text":"Para jogar online você precisa iniciar sessão com sua conta do Discord. Pode fazer isso agora ou mais tarde pelo menu Conta.","first.action":"Ir para a Conta","first.later":"Mais tarde","servers.title":"Servidores da Comunidade","servers.name":"Nome","servers.address":"Endereço (wss://...)","servers.addTitle":"Adicionar servidor","servers.editTitle":"Editar servidor","servers.empty":"Você ainda não adicionou servidores.","servers.invalid":"Informe um nome válido e um endereço ws:// ou wss://.","servers.confirmDelete":"Excluir o servidor “%s”?","official.soon":"O servidor oficial do CreadorCraft Adventure ainda não está disponível. Você já pode adicionar Servidores da Comunidade e se conectar a eles!","load.connecting":"Conectando ao servidor","load.terrain":"Gerando terreno","load.resources":"Carregando recursos","load.entering":"Entrando!","game.exit":"Menu","game.confirmExit":"Sair deste servidor?","game.engineMissing":"Não foi possível carregar o motor do jogo (RetroDual2D). O menu continua funcionando normalmente.","game.wsUnsupported":"Seu navegador não suporta WebSocket.","game.binUnsupported":"Seu navegador não suporta conexões WebSocket binárias.","game.disconnected":"Desconectado do servidor","game.timeout":"A conexão expirou por inatividade.","game.loginRequired":"Você precisa iniciar sessão para entrar neste servidor.","game.ticketFail":"Não foi possível obter o ticket de acesso. Tente novamente.","orientation":"Gire seu dispositivo para a posição horizontal para jogar.","fullscreen.tip":"Tela cheia","modal.error":"Erro","manifest.name":"CreadorCraft Adventure","manifest.shortName":"CreadorCraft","manifest.description":"Aventura sandbox medieval 2D com um ecossistema cooperativo vivo.","settings.cat.personalization":"Personalização","settings.cat.audio":"Áudio","settings.cat.display":"Tela e controles","settings.cat.network":"Rede e armazenamento","settings.cat.about":"Sobre","settings.preview":"Pré-visualização","settings.previewText":"É assim que a interface do jogo ficará.","settings.audio.musicVol":"Volume da música do menu","settings.audio.clickVol":"Volume do clique da interface","settings.audio.muteAll":"Silêncio total","settings.audio.muteAllHelp":"Desliga a música do menu e todos os sons da interface.","settings.display.fullscreen":"Tela cheia","settings.display.windowed":"Janela","settings.display.goFullscreen":"Entrar em tela cheia","settings.display.orientation":"Orientação","settings.display.orientationValue":"Paisagem (bloqueada)","settings.display.cinematics":"Cinemáticas de fundo","settings.display.cinematicsHelp":"Cenas animadas do mundo atrás dos menus.","settings.net.wsStatus":"Conexão WebSocket","settings.net.wsMode":"Modo de conexão","settings.net.wsAuto":"Automático (com respaldo)","settings.net.wsNative":"Somente nativo","settings.net.unsupported":"Não compatível com este navegador","settings.net.connected":"Conectado","settings.net.persistence":"Armazenamento local","settings.net.cache":"Dados salvos","settings.net.clearCache":"Apagar dados locais","settings.net.clearConfirm":"Apagar todos os dados salvos neste navegador? Você perderá seus ajustes, os servidores adicionados e a sessão da conta.","settings.net.clearDone":"Dados locais apagados.","settings.net.entries":"%s entradas salvas","settings.about.version":"Versão","settings.about.credits":"Créditos","settings.about.creditsArt":"Design gráfico","settings.about.creditsAudio":"Áudios","settings.about.creditsCode":"Programação","settings.about.creditsOrg":"Organização","settings.about.license":"Licença","settings.about.licenseValue":"Este projeto está sob a licença MIT.","settings.about.links":"Links oficiais","settings.about.github":"Repositório no GitHub","settings.about.discord":"Discord oficial","settings.about.donations":"Doações","settings.about.donationsText":"Todas as doações são destinadas integralmente a melhorar o jogo, manter o servidor oficial, publicar o jogo em plataformas oficiais e beneficiar o projeto. O CreadorCraft Adventure nunca exibirá anúncios irritantes para se financiar."}
 };
 </script>
 <script src="js/ccaweb.min.js"></script>
