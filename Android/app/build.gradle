@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application'
+}
+dependencies {
+    implementation 'org.conscrypt:conscrypt-android:2.5.3'
+}
+
+android {
+    namespace 'org.CreadoresProgram.CreadorCraftA'
+    compileSdkVersion 37
+
+    defaultConfig {
+        minSdkVersion 9
+        targetSdkVersion 37
+        versionCode 1
+        versionName "1.0.0-beta"
+    }
+    /*signingConfigs {
+        debug {
+            storeFile file('CreadorCraft.keystore')
+            storePassword System.getenv("CREADORCRAFTKEYCONTREAPP")
+            keyAlias "CreadorCraftkey"
+            keyPassword System.getenv("CREADORCRAFTKEYCONTREAPP")
+        }
+    }*/
+    buildTypes {
+        debug {
+            //signingConfig signingConfigs.debug
+        }
+        release {
+            //signingConfig signingConfigs.debug
+            //minifyEnabled false
+        }
+    }
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
