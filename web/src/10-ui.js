@@ -55,6 +55,12 @@
         } else if (this.splashDone) {
             CCAW.audio.startMenuMusic();
         }
+        /* Cinemáticas de fondo: SOLO en el menú principal; al salir de
+         * él, stop() limpia TODOS sus timers (13-cinematics.js). */
+        if (CCAW.cinematics) {
+            if (id === 'screen-menu') { CCAW.cinematics.start(); }
+            else { CCAW.cinematics.stop(); }
+        }
         /* Recentrar/ajustar al tamaño de ventana de la pantalla mostrada. */
         this._fixCentering();
     };
