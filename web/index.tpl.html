@@ -253,6 +253,147 @@ img { -ms-interpolation-mode: bicubic; }
     -ms-interpolation-mode: bicubic;
 }
 
+/* ---------- Configuración: categorías + opciones (dos paneles) ---------- */
+/* Panel izquierdo = categorías; panel derecho = opciones de la categoría
+ * activa. Distribución con display:table/table-cell (CSS 2009: sin
+ * flexbox ni grid). En pantallas estrechas las categorías pasan a ser
+ * una fila horizontal (media query 2009-safe). */
+.settings-body { max-width: 900px; }
+.settings-cols {
+    display: table;
+    width: 100%;
+}
+.settings-cats {
+    display: table-cell;
+    vertical-align: top;
+    width: 172px;
+    padding-right: 14px;
+}
+.settings-opts {
+    display: table-cell;
+    vertical-align: top;
+    border-left: 2px solid #3A2B18;
+    padding-left: 16px;
+}
+.settings-cat {
+    display: block;
+    margin: 0 0 6px 0;
+    padding: 8px 10px;
+    border: 2px solid #3A2B18;
+    background: #241B10;
+    color: #B8AE98;
+    font-size: 15px;
+    line-height: 18px;
+    text-align: center;
+    cursor: pointer;
+    -webkit-border-radius: 6px;
+    -moz-border-radius: 6px;
+    border-radius: 6px;
+    zoom: 1;
+}
+.settings-cat:hover { border-color: #C9A227; color: #EDE0C8; }
+.settings-cat.active {
+    border-color: #C9A227;
+    color: #C9A227;
+    background: #2E2213;
+    font-weight: bold;
+}
+.settings-pane { display: none; }
+.settings-pane.active { display: block; }
+.settings-pane .cc-text { word-wrap: break-word; }
+
+/* Vista previa de personalización (usa .cc-frame/.cc-btn reales:
+ * hereda los colores activos del tema automáticamente). */
+.settings-preview {
+    text-align: center;
+    margin: 4px 0 8px 0;
+}
+.settings-preview .preview-frame {
+    display: inline-block;
+    padding: 12px 20px;
+    min-width: 220px;
+    text-align: center;
+}
+.settings-preview .preview-frame .cc-panel-title {
+    font-size: 18px;
+    margin: 0 0 6px 0;
+    padding: 0 0 6px 0;
+}
+.settings-preview-ent {
+    font-size: 15px;
+    font-weight: bold;
+    letter-spacing: 2px;
+    margin: 0 0 10px 0;
+}
+.settings-preview .cc-btn { min-width: 120px; }
+
+/* Barras de volumen ES3: 10 segmentos clicables (sin input range). */
+.vol-row {
+    text-align: left;
+    margin: 4px 0 14px 0;
+}
+.vol-btn { min-width: 34px; }
+.vol-bar {
+    display: inline-block;
+    vertical-align: middle;
+    zoom: 1;
+    margin: 0 8px;
+}
+.vol-seg {
+    display: inline-block;
+    vertical-align: middle;
+    zoom: 1;
+    width: 14px;
+    height: 22px;
+    margin: 0 1px;
+    border: 1px solid #6B4E2E;
+    background: #241B10;
+    cursor: pointer;
+}
+.vol-seg.on { background: #C9A227; }
+.vol-seg:hover { border-color: #C9A227; }
+
+/* Estado informativo (pantalla completa, red, almacenamiento) */
+.settings-state {
+    display: inline-block;
+    margin: 2px 0 12px 0;
+    padding: 4px 10px;
+    border: 2px solid #3A2B18;
+    background: #241B10;
+    color: #EDE0C8;
+    font-size: 14px;
+    line-height: 18px;
+    word-wrap: break-word;
+    -webkit-border-radius: 4px;
+    -moz-border-radius: 4px;
+    border-radius: 4px;
+    zoom: 1;
+}
+
+/* Pantallas estrechas/horizontales pequeñas: sin desbordes.
+ * Las categorías se vuelven una fila horizontal que envuelve. */
+@media all and (max-width: 620px) {
+    .settings-cols, .settings-cats, .settings-opts {
+        display: block;
+        width: auto;
+    }
+    .settings-opts {
+        border-left: none;
+        border-top: 2px solid #3A2B18;
+        padding-left: 0;
+        padding-top: 12px;
+        margin-top: 10px;
+    }
+    .settings-cat {
+        display: inline-block;
+        margin: 0 3px 6px 3px;
+        padding: 6px 8px;
+        font-size: 13px;
+    }
+    .settings-body { padding: 8px; }
+    .vol-seg { width: 11px; height: 18px; }
+}
+
 /* ---------- Pantalla de carga / menú ---------- */
 .title-img {
     display: block;
@@ -613,47 +754,164 @@ img { -ms-interpolation-mode: bicubic; }
         </div>
     </div>
 
-    <!-- Configuración -->
+    <!-- Configuración: panel izquierdo de categorías + panel derecho
+         de opciones (10-ui.js alterna .settings-pane activo). -->
     <div id="screen-settings" class="screen">
         <div class="panel-topbar">
             <div class="cc-btn cc-btn-small cc-btn-back" id="btn-settings-back">&larr; {{STR:common.back}}</div>
         </div>
-        <div class="panel-body">
+        <div class="panel-body settings-body">
             <div class="cc-frame">
                 <div class="cc-panel-title">{{STR:settings.title}}</div>
+                <div class="settings-cols">
 
-                <div class="cc-label">{{STR:settings.frameColor}}</div>
-                <div class="cc-color-row">
-                    <span class="cc-color-cell"><input type="color" class="cc-color-input" id="color-frame" value="#6B4E2E"></span>
-                    <input type="text" class="cc-input cc-hex" id="hex-frame" maxlength="7" value="#6B4E2E" title="{{STR:settings.hex}}">
-                    <div class="cc-btn cc-btn-small" id="btn-hex-frame">{{STR:settings.hexApply}}</div>
-                </div>
+                    <!-- Panel izquierdo: categorías -->
+                    <div class="settings-cats">
+                        <div class="settings-cat active" id="setcat-personalization">{{STR:settings.cat.personalization}}</div>
+                        <div class="settings-cat" id="setcat-audio">{{STR:settings.cat.audio}}</div>
+                        <div class="settings-cat" id="setcat-display">{{STR:settings.cat.display}}</div>
+                        <div class="settings-cat" id="setcat-network">{{STR:settings.cat.network}}</div>
+                        <div class="settings-cat" id="setcat-about">{{STR:settings.cat.about}}</div>
+                    </div>
 
-                <div class="cc-label">{{STR:settings.buttonColor}}</div>
-                <div class="cc-color-row">
-                    <span class="cc-color-cell"><input type="color" class="cc-color-input" id="color-button" value="#3A2B18"></span>
-                    <input type="text" class="cc-input cc-hex" id="hex-button" maxlength="7" value="#3A2B18" title="{{STR:settings.hex}}">
-                    <div class="cc-btn cc-btn-small" id="btn-hex-button">{{STR:settings.hexApply}}</div>
-                </div>
+                    <!-- Panel derecho: opciones de la categoría activa -->
+                    <div class="settings-opts">
 
-                <div class="cc-label">{{STR:settings.swatches}}</div>
-                <div class="cc-swatches" id="swatches"></div>
+                        <!-- Personalización -->
+                        <div class="settings-pane active" id="setpane-personalization">
+                            <div class="cc-label">{{STR:settings.frameColor}}</div>
+                            <div class="cc-color-row">
+                                <span class="cc-color-cell"><input type="color" class="cc-color-input" id="color-frame" value="#6B4E2E"></span>
+                                <input type="text" class="cc-input cc-hex" id="hex-frame" maxlength="7" value="#6B4E2E" title="{{STR:settings.hex}}">
+                                <div class="cc-btn cc-btn-small" id="btn-hex-frame">{{STR:settings.hexApply}}</div>
+                            </div>
 
-                <div class="cc-label">{{STR:settings.entColor}}</div>
-                <div class="cc-color-row" id="ent-color-row">
-                    <span class="cc-text">{{STR:settings.entRed}}</span>
-                    <div class="cc-btn cc-btn-small" id="btn-ent-red" style="border-color:#C1352D;color:#E88;">&#9679;</div>
-                    <span class="cc-text" style="margin-left:14px;">{{STR:settings.entGreen}}</span>
-                    <div class="cc-btn cc-btn-small" id="btn-ent-green" style="border-color:#2FA84F;color:#8C8;">&#9679;</div>
-                </div>
+                            <div class="cc-label">{{STR:settings.buttonColor}}</div>
+                            <div class="cc-color-row">
+                                <span class="cc-color-cell"><input type="color" class="cc-color-input" id="color-button" value="#3A2B18"></span>
+                                <input type="text" class="cc-input cc-hex" id="hex-button" maxlength="7" value="#3A2B18" title="{{STR:settings.hex}}">
+                                <div class="cc-btn cc-btn-small" id="btn-hex-button">{{STR:settings.hexApply}}</div>
+                            </div>
 
-                <div class="cc-label">{{STR:settings.music}}</div>
-                <div class="cc-color-row">
-                    <div class="cc-btn cc-btn-small" id="btn-music-toggle">{{STR:settings.on}}</div>
-                </div>
+                            <div class="cc-label">{{STR:settings.swatches}}</div>
+                            <div class="cc-swatches" id="swatches"></div>
 
-                <div style="text-align:center; margin-top:16px;">
-                    <div class="cc-btn cc-btn-small" id="btn-settings-reset">{{STR:settings.reset}}</div>
+                            <div class="cc-label">{{STR:settings.entColor}}</div>
+                            <div class="cc-color-row" id="ent-color-row">
+                                <span class="cc-text">{{STR:settings.entRed}}</span>
+                                <div class="cc-btn cc-btn-small" id="btn-ent-red" style="border-color:#C1352D;color:#E88;">&#9679;</div>
+                                <span class="cc-text" style="margin-left:14px;">{{STR:settings.entGreen}}</span>
+                                <div class="cc-btn cc-btn-small" id="btn-ent-green" style="border-color:#2FA84F;color:#8C8;">&#9679;</div>
+                            </div>
+
+                            <div class="cc-label">{{STR:settings.preview}}</div>
+                            <div class="settings-preview">
+                                <div class="cc-frame preview-frame">
+                                    <div class="cc-panel-title">CreadorCraft Adventure</div>
+                                    <div class="settings-preview-ent" id="preview-ent">Entertainment</div>
+                                    <div class="cc-btn" id="preview-btn">{{STR:menu.play}}</div>
+                                </div>
+                            </div>
+                            <div class="cc-text">{{STR:settings.previewText}}</div>
+
+                            <div style="text-align:center; margin-top:16px;">
+                                <div class="cc-btn cc-btn-small" id="btn-settings-reset">{{STR:settings.reset}}</div>
+                            </div>
+                        </div>
+
+                        <!-- Audio -->
+                        <div class="settings-pane" id="setpane-audio">
+                            <div class="cc-label">{{STR:settings.audio.musicVol}}</div>
+                            <div class="vol-row">
+                                <div class="cc-btn cc-btn-small vol-btn" id="vol-music-minus">&minus;</div>
+                                <div class="vol-bar" id="vol-music-bar"></div>
+                                <div class="cc-btn cc-btn-small vol-btn" id="vol-music-plus">+</div>
+                            </div>
+
+                            <div class="cc-label">{{STR:settings.audio.clickVol}}</div>
+                            <div class="vol-row">
+                                <div class="cc-btn cc-btn-small vol-btn" id="vol-click-minus">&minus;</div>
+                                <div class="vol-bar" id="vol-click-bar"></div>
+                                <div class="cc-btn cc-btn-small vol-btn" id="vol-click-plus">+</div>
+                            </div>
+
+                            <div class="cc-label">{{STR:settings.music}}</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small" id="btn-music-toggle">{{STR:settings.on}}</div>
+                            </div>
+
+                            <div class="cc-label">{{STR:settings.audio.muteAll}}</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small" id="btn-muteall-toggle">{{STR:settings.off}}</div>
+                            </div>
+                            <div class="cc-text">{{STR:settings.audio.muteAllHelp}}</div>
+                        </div>
+
+                        <!-- Pantalla y controles -->
+                        <div class="settings-pane" id="setpane-display">
+                            <div class="cc-label">{{STR:settings.display.fullscreen}}</div>
+                            <div class="settings-state" id="fs-state">{{STR:settings.display.windowed}}</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small" id="btn-settings-fullscreen">{{STR:settings.display.goFullscreen}}</div>
+                            </div>
+
+                            <div class="cc-label">{{STR:settings.display.orientation}}</div>
+                            <div class="settings-state">{{STR:settings.display.orientationValue}}</div>
+
+                            <div class="cc-label">{{STR:settings.display.cinematics}}</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small" id="btn-cinematics-toggle">{{STR:settings.on}}</div>
+                            </div>
+                            <div class="cc-text">{{STR:settings.display.cinematicsHelp}}</div>
+                        </div>
+
+                        <!-- Red y almacenamiento -->
+                        <div class="settings-pane" id="setpane-network">
+                            <div class="cc-label">{{STR:settings.net.wsStatus}}</div>
+                            <div class="settings-state" id="ws-state">&mdash;</div>
+
+                            <div class="cc-label">{{STR:settings.net.wsMode}}</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small" id="btn-wsmode-toggle">{{STR:settings.net.wsAuto}}</div>
+                            </div>
+
+                            <div class="cc-label">{{STR:settings.net.persistence}}</div>
+                            <div class="settings-state" id="store-tier">&mdash;</div>
+
+                            <div class="cc-label">{{STR:settings.net.cache}}</div>
+                            <div class="settings-state" id="store-entries">&mdash;</div>
+                            <div class="cc-color-row">
+                                <div class="cc-btn cc-btn-small cc-btn-danger" id="btn-clear-store">{{STR:settings.net.clearCache}}</div>
+                            </div>
+                        </div>
+
+                        <!-- Acerca de -->
+                        <div class="settings-pane" id="setpane-about">
+                            <div class="cc-label">{{STR:settings.about.version}}</div>
+                            <div class="settings-state" id="about-version">&mdash;</div>
+
+                            <div class="cc-label">{{STR:settings.about.credits}}</div>
+                            <div class="cc-text">
+                                <span class="cc-text-strong">{{STR:settings.about.creditsArt}}:</span> zNOoby, Samurai997, Z.ai<br>
+                                <span class="cc-text-strong">{{STR:settings.about.creditsAudio}}:</span> Gemini AI<br>
+                                <span class="cc-text-strong">{{STR:settings.about.creditsCode}}:</span> Trollhunters501, Z.ai, Gemini AI<br>
+                                <span class="cc-text-strong">{{STR:settings.about.creditsOrg}}:</span> Creadores Program Entertainment
+                            </div>
+
+                            <div class="cc-label">{{STR:settings.about.license}}</div>
+                            <div class="cc-text">{{STR:settings.about.licenseValue}}</div>
+
+                            <div class="cc-label">{{STR:settings.about.links}}</div>
+                            <div class="cc-text">
+                                <a href="https://github.com/Creadores-Program/CreadorCraft-Adventure" target="_blank" rel="noopener">{{STR:settings.about.github}}</a><br>
+                                <a href="https://discord.gg/FQfQQuaTMQ" target="_blank" rel="noopener">{{STR:settings.about.discord}}</a>
+                            </div>
+
+                            <div class="cc-label">{{STR:settings.about.donations}}</div>
+                            <div class="cc-text">{{STR:settings.about.donationsText}}</div>
+                        </div>
+
+                    </div>
                 </div>
             </div>
         </div>

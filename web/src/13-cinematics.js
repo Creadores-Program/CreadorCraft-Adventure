@@ -319,6 +319,9 @@
     CCACinematics.prototype.start = function () {
         var self = this;
         if (this.active) { return; }
+        /* Ajuste de usuario (Configuración > Pantalla y controles). */
+        var st = CCAW.theme && CCAW.theme.settings;
+        if (st && st.cinematics === false) { return; }
         var c = window.document.getElementById('cinematics');
         if (!c) { return; }   /* plantilla sin cinemáticas: no-op seguro */
         this.container = c;

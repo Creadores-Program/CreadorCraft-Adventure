@@ -8,6 +8,12 @@
     var CCAW = window.CCAW;
 
     function getWSCtor() {
+        /* Modo de conexión (Configuración): "native" usa SOLO el
+         * constructor estándar; "auto" mantiene la cadena de respaldo. */
+        var st = window.CCAW && window.CCAW.theme && window.CCAW.theme.settings;
+        if (st && st.wsMode === 'native') {
+            return window.WebSocket || null;
+        }
         return window.WebSocket || window.webkitWebSocket || window.MozWebSocket ||
                window.OWebSocket || window.msWebSocket || null;
     }
@@ -22,6 +28,16 @@
 
     CCAWS.prototype.isSupported = function () {
         return getWSCtor() !== null;
+    };
+
+    /** Nombre del constructor disponible (informativo, para la UI). */
+    CCAWS.prototype.ctorName = function () {
+        if (window.WebSocket) { return 'WebSocket'; }
+        if (window.webkitWebSocket) { return 'webkitWebSocket'; }
+        if (window.MozWebSocket) { return 'MozWebSocket'; }
+        if (window.OWebSocket) { return 'OWebSocket'; }
+        if (window.msWebSocket) { return 'msWebSocket'; }
+        return '';
     };
 
     /** ¿Puede este navegador transportar datos BINARIOS por WebSocket? */

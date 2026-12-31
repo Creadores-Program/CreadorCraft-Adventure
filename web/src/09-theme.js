@@ -19,7 +19,9 @@
     var DEFAULTS = {
         frame: '#6B4E2E',    /* roble curado */
         button: '#3A2B18',  /* madera oscura */
-        ent: 'red'          /* Entertainment: rojo heráldico */
+        ent: 'red',         /* Entertainment: rojo heráldico */
+        musicVol: 65,       /* % de la música del menú (antes 0.65 fijo) */
+        clickVol: 100       /* % del clic de UI */
     };
 
     /* Muestras medievales predefinidas (respaldo sin input type=color). */
@@ -39,7 +41,12 @@
             frame: DEFAULTS.frame,
             button: DEFAULTS.button,
             ent: DEFAULTS.ent,
-            music: true
+            music: true,
+            musicVol: DEFAULTS.musicVol,
+            clickVol: DEFAULTS.clickVol,
+            muteAll: false,      /* silencio total (música + clics) */
+            cinematics: true,    /* cinemáticas de fondo de los menús */
+            wsMode: 'auto'       /* 'auto' (cadena con respaldo) | 'native' */
         };
         this.colorInputSupported = false;
     }
@@ -70,12 +77,22 @@
     };
 
     CCATheme.prototype._valid = function (k) {
-        return k === 'frame' || k === 'button' || k === 'ent' || k === 'music';
+        return k === 'frame' || k === 'button' || k === 'ent' ||
+               k === 'music' || k === 'musicVol' || k === 'clickVol' ||
+               k === 'muteAll' || k === 'cinematics' || k === 'wsMode';
     };
 
     CCATheme.prototype._sanitize = function (k, v) {
+        var n;
         if (k === 'ent') { return v === 'green' ? 'green' : 'red'; }
         if (k === 'music') { return v === 'false' ? false : true; }
+        if (k === 'musicVol' || k === 'clickVol') {
+            n = parseInt(v, 10);
+            if (isNaN(n) || n < 0 || n > 100) { n = DEFAULTS[k]; }
+            return n;
+        }
+        if (k === 'muteAll' || k === 'cinematics') { return v === 'true' ? true : false; }
+        if (k === 'wsMode') { return v === 'native' ? 'native' : 'auto'; }
         return this.validHex(v) ? this.normalizeHex(v) : DEFAULTS[k];
     };
 
@@ -153,9 +170,28 @@
             '.cc-panel-title { color: ' + frameLight + ' !important; }\n' +
             '.server-entry { border-color: ' + frameDark + ' !important; background-color: ' + frameDark + ' !important; }\n' +
             '#btn-fullscreen { border-color: ' + frameLight + ' !important; }\n' +
-            '.load-stage.active .stage-mark { border-color: ' + frameLight + ' !important; }';
+            '.load-stage.active .stage-mark { border-color: ' + frameLight + ' !important; }\n' +
+            '.settings-cat { border-color: ' + frameDark + ' !important; }\n' +
+            '.settings-cat.active { border-color: ' + frameLight + ' !important; color: ' + frameLight + ' !important; }\n' +
+            '.vol-seg { border-color: ' + frameDark + ' !important; }\n' +
+            '.vol-seg.on { background-color: ' + frameLight + ' !important; }\n' +
+            '.settings-state { border-color: ' + frameDark + ' !important; }';
         this._writeStyle(css);
         this.persist();
+    };
+
+    /** Restablece TODOS los ajustes (colores, audio, cinemáticas, red). */
+    CCATheme.prototype.resetAll = function () {
+        this.settings.frame = DEFAULTS.frame;
+        this.settings.button = DEFAULTS.button;
+        this.settings.ent = DEFAULTS.ent;
+        this.settings.music = true;
+        this.settings.musicVol = DEFAULTS.musicVol;
+        this.settings.clickVol = DEFAULTS.clickVol;
+        this.settings.muteAll = false;
+        this.settings.cinematics = true;
+        this.settings.wsMode = 'auto';
+        this.apply();
     };
 
     /** Restablece y limpia los estilos dinámicos. */
@@ -186,7 +222,11 @@
     CCATheme.prototype.persist = function () {
         var s = this.settings;
         var value = 'frame:' + s.frame + ' button:' + s.button +
-                    ' ent:' + s.ent + ' music:' + (s.music ? 'true' : 'false');
+                    ' ent:' + s.ent + ' music:' + (s.music ? 'true' : 'false') +
+                    ' musicVol:' + s.musicVol + ' clickVol:' + s.clickVol +
+                    ' muteAll:' + (s.muteAll ? 'true' : 'false') +
+                    ' cinematics:' + (s.cinematics ? 'true' : 'false') +
+                    ' wsMode:' + s.wsMode;
         CCAW.store.set('settings', value);
     };
 

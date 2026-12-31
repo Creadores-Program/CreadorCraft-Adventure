@@ -17,11 +17,22 @@
 
     function $(id) { return window.document.getElementById(id); }
 
+    /* Categorías de Configuración (paneles izquierdo/derecho). */
+    var SETTINGS_CATS = ['personalization', 'audio', 'display', 'network', 'about'];
+
+    /* Pantallas donde la cinemática sigue de fondo. */
+    function isMenuScreen(id) {
+        return id === 'screen-menu' || id === 'screen-play' ||
+               id === 'screen-settings' || id === 'screen-account' ||
+               id === 'screen-servers';
+    }
+
     function CCAUI() {
         this.currentScreen = 'screen-splash';
         this.splashDone = false;
         this._animTimers = [];
         this._swatchTarget = 'frame';
+        this._settingsCat = 'personalization';
         this._modalCb = null;
         this._fsPoll = null;
         this._orPoll = null;
@@ -62,13 +73,8 @@
          * (carga de servidor/juego), stop() oculta la capa y limpia
          TODOS sus timers (13-cinematics.js). */
         if (CCAW.cinematics) {
-            if (id === 'screen-menu' || id === 'screen-play' ||
-                id === 'screen-settings' || id === 'screen-account' ||
-                id === 'screen-servers') {
-                CCAW.cinematics.start();
-            } else {
-                CCAW.cinematics.stop();
-            }
+            if (isMenuScreen(id)) { CCAW.cinematics.start(); }
+            else { CCAW.cinematics.stop(); }
         }
         /* Recentrar/ajustar al tamaño de ventana de la pantalla mostrada. */
         this._fixCentering();
@@ -445,6 +451,18 @@
 
     /* ================= Ajustes ================= */
 
+    /** Escribe texto en un elemento (textContent ES3 con respaldo). */
+    CCAUI.prototype._setText = function (el, txt) {
+        if (!el) { return; }
+        if (typeof el.textContent === 'string') { el.textContent = txt; }
+        else { el.innerHTML = txt; }
+    };
+
+    /** Texto Sí/No de un interruptor. */
+    CCAUI.prototype._onOff = function (val) {
+        return this.str(val ? 'settings.on' : 'settings.off');
+    };
+
     CCAUI.prototype._syncSettingsUI = function () {
         var s = CCAW.theme.settings;
         var f = $('color-frame'), b = $('color-button');
@@ -453,12 +471,92 @@
         if (b && this._colorInputsOk(b)) { b.value = s.button; }
         if (hf) { hf.value = s.frame; }
         if (hb) { hb.value = s.button; }
-        var btnMusic = $('btn-music-toggle');
-        if (btnMusic) {
-            var v = s.music ? this.str('settings.on') : this.str('settings.off');
-            if (typeof btnMusic.textContent === 'string') { btnMusic.textContent = v; }
-            else { btnMusic.innerHTML = v; }
+
+        /* Interruptores (texto Sí/No). */
+        this._setText($('btn-music-toggle'), this._onOff(s.music));
+        this._setText($('btn-muteall-toggle'), this._onOff(s.muteAll));
+        this._setText($('btn-cinematics-toggle'), this._onOff(s.cinematics));
+
+        /* Modo WebSocket. */
+        this._setText($('btn-wsmode-toggle'),
+            this.str(s.wsMode === 'native' ? 'settings.net.wsNative' : 'settings.net.wsAuto'));
+
+        /* Barras de volumen (segmentos encendidos). */
+        this._syncVolUI();
+
+        /* Vista previa: color de "Entertainment". */
+        var pv = $('preview-ent');
+        if (pv) {
+            try { pv.style.color = s.ent === 'green' ? '#2FA84F' : '#C1352D'; } catch (e) { }
         }
+
+        /* Datos vivos de Red y almacenamiento / Pantalla. */
+        this._syncRuntimeInfo();
+    };
+
+    /** Refresca las barras de volumen (10 segmentos, paso 10%). */
+    CCAUI.prototype._syncVolUI = function () {
+        var s = CCAW.theme.settings;
+        this._fillVolBar($('vol-music-bar'), s.musicVol);
+        this._fillVolBar($('vol-click-bar'), s.clickVol);
+    };
+
+    CCAUI.prototype._fillVolBar = function (bar, vol) {
+        if (!bar) { return; }
+        var segs, i, on;
+        on = Math.round(vol / 10);
+        segs = bar.childNodes;
+        for (i = 0; i < segs.length; i++) {
+            if (segs[i].nodeType === 1) {
+                segs[i].className = (i < on) ? 'vol-seg on' : 'vol-seg';
+            }
+        }
+    };
+
+    /** Fila de pantalla completa (estado + botón solo en ventana). */
+    CCAUI.prototype._syncFsRow = function () {
+        var fs = this._isFullscreen();
+        this._setText($('fs-state'),
+            this.str(fs ? 'settings.display.fullscreen' : 'settings.display.windowed'));
+        var goFs = $('btn-settings-fullscreen');
+        if (goFs) {
+            goFs.style.display = fs ? 'none' : 'inline-block';
+        }
+    };
+
+    /** Estados informativos: pantalla completa, WebSocket, almacenamiento. */
+    CCAUI.prototype._syncRuntimeInfo = function () {
+        /* Pantalla completa (estado + botón visible solo en ventana). */
+        this._syncFsRow();
+
+        /* WebSocket: constructor disponible + conexión. */
+        var wsEl = $('ws-state');
+        if (wsEl) {
+            var txt;
+            if (!CCAW.ws.isSupported()) {
+                txt = this.str('settings.net.unsupported');
+            } else {
+                txt = CCAW.ws.ctorName() +
+                    (CCAW.ws.isConnected() ? ' \u2014 ' + this.str('settings.net.connected') : '');
+            }
+            this._setText(wsEl, txt);
+        }
+
+        /* Almacenamiento: nivel activo + entradas guardadas. */
+        var tierEl = $('store-tier');
+        if (tierEl) {
+            var map = { indexeddb: 'IndexedDB', localstorage: 'localStorage',
+                        sessionstorage: 'sessionStorage', cookies: 'cookies',
+                        memory: 'memory', none: '\u2014' };
+            this._setText(tierEl, map[CCAW.store.tier] || CCAW.store.tier);
+        }
+        this._setText($('store-entries'),
+            this.str('settings.net.entries').replace('%s', String(CCAW.store.count())));
+
+        /* Versión en Acerca de. */
+        this._setText($('about-version'),
+            'CreadorCraft Adventure Web Client v' +
+            ((CCAW.config && CCAW.config.version) || '1.0.0'));
     };
 
     CCAUI.prototype._colorInputsOk = function () {
@@ -567,6 +665,166 @@
                 { label: this.str('common.accept'), primary: true, fn: null }
             ]);
         });
+
+        /* ---- Categorías (panel izquierdo): alternar panel de opciones ---- */
+        var cats = SETTINGS_CATS;
+        var i;
+        for (i = 0; i < cats.length; i++) {
+            (function (cat) {
+                var el = $('setcat-' + cat);
+                if (!el) { return; }
+                on(el, 'click', function (ev) {
+                    preventDefault(ev);
+                    CCAW.audio.playClick();
+                    self._showSettingsCat(cat);
+                });
+            })(cats[i]);
+        }
+        this._showSettingsCat(this._settingsCat);
+
+        /* ---- Audio: barras de volumen ES3 (10 segmentos clicables) ---- */
+        this._buildVolBar('music');
+        this._buildVolBar('click');
+
+        this.bindBtn('btn-muteall-toggle', function () {
+            var st = CCAW.theme.settings;
+            st.muteAll = !st.muteAll;
+            CCAW.theme.persist();
+            if (st.muteAll) {
+                CCAW.audio.stopMenuMusic();
+            } else if (st.music) {
+                CCAW.audio.startMenuMusic();
+            }
+            this._syncSettingsUI();
+        });
+
+        /* ---- Pantalla y controles ---- */
+        this.bindBtn('btn-settings-fullscreen', function () {
+            this._requestFullscreen();
+        });
+
+        this.bindBtn('btn-cinematics-toggle', function () {
+            var st = CCAW.theme.settings;
+            st.cinematics = !st.cinematics;
+            CCAW.theme.persist();
+            if (!st.cinematics) {
+                if (CCAW.cinematics) { CCAW.cinematics.stop(); }
+            } else if (isMenuScreen(this.currentScreen) && CCAW.cinematics) {
+                CCAW.cinematics.start();
+            }
+            this._syncSettingsUI();
+        });
+
+        /* ---- Red y almacenamiento ---- */
+        this.bindBtn('btn-wsmode-toggle', function () {
+            var st = CCAW.theme.settings;
+            st.wsMode = (st.wsMode === 'native') ? 'auto' : 'native';
+            CCAW.theme.persist();
+            this._syncSettingsUI();
+        });
+
+        this.bindBtn('btn-clear-store', function () {
+            this.modal(this.str('settings.net.clearCache'), this.str('settings.net.clearConfirm'), [
+                { label: this.str('common.delete'), primary: true, fn: function () {
+                    self._clearLocalData();
+                } },
+                { label: this.str('common.cancel'), fn: null }
+            ]);
+        });
+    };
+
+    /** Cambia la categoría activa de Configuración (marcado + panel). */
+    CCAUI.prototype._showSettingsCat = function (cat) {
+        this._settingsCat = cat;
+        var i, btn, pane;
+        for (i = 0; i < SETTINGS_CATS.length; i++) {
+            btn = $('setcat-' + SETTINGS_CATS[i]);
+            pane = $('setpane-' + SETTINGS_CATS[i]);
+            if (btn) {
+                btn.className = 'settings-cat' +
+                    (SETTINGS_CATS[i] === cat ? ' active' : '');
+            }
+            if (pane) {
+                pane.className = 'settings-pane' +
+                    (SETTINGS_CATS[i] === cat ? ' active' : '');
+            }
+        }
+        /* Refresca los datos vivos de la categoría mostrada. */
+        this._syncSettingsUI();
+    };
+
+    /** Construye la barra de volumen de 10 segmentos (una sola vez). */
+    CCAUI.prototype._buildVolBar = function (kind) {
+        var bar = $('vol-' + kind + '-bar');
+        if (bar && !bar._ccawBuilt) {
+            bar._ccawBuilt = true;
+            var self = this;
+            var i;
+            for (i = 0; i < 10; i++) {
+                (function (seg) {
+                    var el = window.document.createElement('div');
+                    el.className = 'vol-seg';
+                    on(el, 'click', function (ev) {
+                        preventDefault(ev);
+                        CCAW.audio.playClick();
+                        self._setVol(kind, (seg + 1) * 10);
+                    });
+                    bar.appendChild(el);
+                })(i);
+            }
+        }
+        var self2 = this;
+        this.bindBtn('vol-' + kind + '-minus', function () {
+            self2._setVol(kind, self2._volOf(kind) - 10);
+        });
+        this.bindBtn('vol-' + kind + '-plus', function () {
+            self2._setVol(kind, self2._volOf(kind) + 10);
+        });
+    };
+
+    CCAUI.prototype._volOf = function (kind) {
+        var st = CCAW.theme.settings;
+        return kind === 'music' ? st.musicVol : st.clickVol;
+    };
+
+    /** Fija el volumen (0..100), persiste y aplica en vivo. */
+    CCAUI.prototype._setVol = function (kind, v) {
+        if (v < 0) { v = 0; }
+        if (v > 100) { v = 100; }
+        CCAW.theme.settings[kind === 'music' ? 'musicVol' : 'clickVol'] = v;
+        CCAW.theme.persist();
+        this._syncVolUI();
+        /* Feedback inmediato al ajustar. */
+        if (kind === 'music') {
+            CCAW.audio.applyVolumes();
+        }
+    };
+
+    /** Borra los datos locales (ajustes, servidores, cuenta) tras confirmar. */
+    CCAUI.prototype._clearLocalData = function () {
+        var keys = ['settings', 'servers', 'account'];
+        var i;
+        for (i = 0; i < keys.length; i++) { CCAW.store.remove(keys[i]); }
+
+        /* Estado en memoria: cuenta y servidores fuera; ajustes por defecto. */
+        this.account.username = null;
+        this.account.token = null;
+        this.servers = [];
+        CCAW.audio.enabled = true;
+        CCAW.theme.resetAll();
+
+        /* Música y cinemáticas según los valores por defecto. */
+        CCAW.audio.stopMenuMusic();
+        CCAW.audio.startMenuMusic();
+        if (isMenuScreen(this.currentScreen) && CCAW.cinematics) {
+            if (CCAW.theme.settings.cinematics) { CCAW.cinematics.start(); }
+        }
+
+        this._syncAccountUI();
+        this._syncSettingsUI();
+        this.modal(this.str('settings.net.cache'), this.str('settings.net.clearDone'), [
+            { label: this.str('common.accept'), primary: true, fn: null }
+        ]);
     };
 
     /* ================= Cuenta ================= */
@@ -946,6 +1204,8 @@
         } else {
             btn.className = 'fs-visible';
         }
+        /* Fila de Configuración > Pantalla y controles. */
+        this._syncFsRow();
     };
 
     CCAUI.prototype._initFullscreen = function () {

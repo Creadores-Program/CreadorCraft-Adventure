@@ -56,6 +56,28 @@
         } catch (e) { /* IE antiguo */ }
     };
 
+    /** Volumen 0..1 de un canal ("musicVol"|"clickVol") con respaldo. */
+    CCAAudio.prototype._vol = function (which) {
+        var st = CCAW.theme && CCAW.theme.settings;
+        var def = which === 'musicVol' ? 65 : 100;
+        var v = st ? st[which] : def;
+        if (typeof v !== 'number' || isNaN(v) || v < 0 || v > 100) { v = def; }
+        return v / 100;
+    };
+
+    /** Silencio total (ajuste muteAll): apaga música y clics. */
+    CCAAudio.prototype._muted = function () {
+        var st = CCAW.theme && CCAW.theme.settings;
+        return !!(st && st.muteAll);
+    };
+
+    /** Aplica el volumen de la música ya reproducida (cambio en vivo). */
+    CCAAudio.prototype.applyVolumes = function () {
+        var m = this.menuAudio;
+        if (!m || m._ccaw_dead || this._muted()) { return; }
+        try { m.volume = this._vol('musicVol'); } catch (e) { }
+    };
+
     /** Desbloqueo en el primer gesto del usuario (sin trucos anti-autoplay). */
     CCAAudio.prototype.initUnlock = function () {
         var self = this;
@@ -86,7 +108,8 @@
         }
         var a = this._clickAudio;
         if (!a || a._ccaw_dead) { return; }
-        try { a.volume = 1; } catch (e) { }
+        if (this._muted()) { return; }
+        try { a.volume = this._vol('clickVol'); } catch (e) { }
         try { a.currentTime = 0; } catch (e) { }
         try {
             var p = a.play();
@@ -116,7 +139,8 @@
         this._unduckTimer = null;
         if (!m || m._ccaw_dead || !this._musicWanted) { return; }
         if (this._unduckFade) { window.clearInterval(this._unduckFade); }
-        var vol = 0.12, target = 0.65, step = (target - 0.12) / 10;
+        var vol = 0.12, target = this._vol('musicVol'), step = (target - 0.12) / 10;
+        if (target <= 0.12) { target = 0.12; }
         this._unduckFade = window.setInterval(function () {
             vol += step;
             if (vol >= target) {
@@ -133,6 +157,7 @@
         var self = this;
         this._musicWanted = true;
         if (!this.enabled) { return; }
+        if (this._muted()) { return; }
         if (this.menuFading) { return; }
         if (!this.menuAudio) {
             var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
@@ -163,7 +188,7 @@
     CCAAudio.prototype._fadeIn = function () {
         var self = this, a = this.menuAudio;
         if (!a || this._fadeTimer) { return; }
-        var vol = 0.0, target = 0.65;
+        var vol = 0.0, target = this._vol('musicVol');
         this._fadeTimer = window.setInterval(function () {
             if (!self._musicWanted) {
                 window.clearInterval(self._fadeTimer);

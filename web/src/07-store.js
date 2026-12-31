@@ -250,5 +250,19 @@
         }
     };
 
+    /** Nivel de persistencia activo (para la UI de Configuración). */
+    CCAStore.prototype.tierName = function () {
+        return this.tier;
+    };
+
+    /** ¿Cuántas claves conocidas hay guardadas? (UI: datos locales). */
+    CCAStore.prototype.count = function () {
+        var n = 0, i;
+        for (i = 0; i < KEYS.length; i++) {
+            if (this.memory['cca.web.' + KEYS[i]] !== undefined) { n++; }
+        }
+        return n;
+    };
+
     CCAW.store = new CCAStore();
 })(this);

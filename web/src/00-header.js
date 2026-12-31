@@ -14,7 +14,8 @@
  *   07-store.js     - Persistencia: IndexedDB > localStorage > sessionStorage/cookies > memoria
  *   08-audio.js     - Clic de UI + música del menú (.ogg con respaldo silencioso)
  *   09-theme.js     - Tema medieval + colores personalizables (input color + hex ES3)
- *   10-ui.js        - Pantallas, splash, menús, modal, orientación, pantalla completa
+ *   10-ui.js        - Pantallas, splash, menús, Configuración por categorías,
+ *                      modal, orientación, pantalla completa
  *   11-game.js      - Sesión de juego: glue de red <-> motor RetroDual2D (desacoplado)
  *   12-main.js      - Arranque
  *   13-cinematics.js - Cinemáticas de fondo del menú (precarga + rotación 2 min)
