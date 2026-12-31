@@ -1,4 +1,4 @@
-/* 08-audio.js — Audio del cliente web:
+/* 08-audio.js — Audio del cliente:
  *
  *  - Clic de UI (assets/audio/click.ogg): SOLO en controles de interfaz
  *    (inicio, configuración, cuenta, servidores, pausa, chat y UIs abiertas

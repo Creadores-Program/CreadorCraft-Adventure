@@ -1,4 +1,4 @@
-/* 10-ui.js — Interfaz local del cliente web:
+/* 10-ui.js — Interfaz local del cliente:
  *   - Gestor de pantallas y navegación.
  *   - Splash "Creadores Program Entertainment" (fadeIn del logo, flip de
  *     "Entertainment" con respaldo sin 3D, expansión y fadeOut).
@@ -76,6 +76,11 @@
             if (isMenuScreen(id)) { CCAW.cinematics.start(); }
             else { CCAW.cinematics.stop(); }
         }
+        /* Wakeup del servicio de cuentas al abrir la interfaz de login:
+         * arranca la cadena de reintentos de 30 s mientras el usuario
+         * escribe su código (el servicio gratuito puede tardar en
+         * despertar). No bloquea los menús ni el flujo local. */
+        if (id === 'screen-account') { CCAW.auth.wakeup(); }
         /* Recentrar/ajustar al tamaño de ventana de la pantalla mostrada. */
         this._fixCentering();
     };
@@ -555,8 +560,21 @@
 
         /* Versión en Acerca de. */
         this._setText($('about-version'),
-            'CreadorCraft Adventure Web Client v' +
+            'CreadorCraft Adventure Client v' +
             ((CCAW.config && CCAW.config.version) || '1.0.0'));
+
+        /* Estado del servicio de cuentas (wakeup de la API de auth). */
+        var authEl = $('auth-state');
+        if (authEl) {
+            var wakeMap = {
+                waking: 'settings.net.authWaking',
+                online: 'settings.net.authOnline',
+                retrying: 'settings.net.authRetrying'
+            };
+            var wst = CCAW.auth.wakeState;
+            this._setText(authEl,
+                wakeMap[wst] ? this.str(wakeMap[wst]) : '\u2014');
+        }
     };
 
     CCAUI.prototype._colorInputsOk = function () {
@@ -1294,6 +1312,10 @@
                 { label: this.str('common.no'), fn: null }
             ]);
         });
+
+        /* Estado del servicio de cuentas en vivo (wakeup con reintentos):
+         * solo actualiza texto informativo, nunca bloquea los menús. */
+        CCAW.auth.addWakeListener(function () { self._syncRuntimeInfo(); });
 
         /* Utilidades globales */
         this._initOrientation();

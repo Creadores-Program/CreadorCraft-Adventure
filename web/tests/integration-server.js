@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* integration-server.js — Servidor de integración para el cliente web ES3.
+/* integration-server.js — Servidor de integración para el cliente ES3.
  *
  * Usa el SERVIDOR OFICIAL de CreadorCraft-Adventure-ProtocolLib (TypeScript,
  * compilado a dist/cjs) y le inyecta un mundo pequeño con texturas

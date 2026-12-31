@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <style>
 /* ============================================================
- * CreadorCraft Adventure — Cliente Web
+ * CreadorCraft Adventure — Cliente
  * Estilo "Libro Antiguo" medieval (CSS 2009: un solo dos puntos
  * en pseudoelementos, prefijos de proveedor y respaldos sólidos).
  *
@@ -738,7 +738,7 @@ img { -ms-interpolation-mode: bicubic; }
                 <div class="cc-btn menu-btn" id="btn-menu-account">{{STR:menu.account}}</div>
             </div>
         </div></div></div>
-        <div id="menu-version">CreadorCraft Adventure Web Client v1.0.0 &middot; {{STR:meta.langName}}</div>
+        <div id="menu-version">CreadorCraft Adventure Client v1.0.0 &middot; {{STR:meta.langName}}</div>
     </div>
 
     <!-- Submenú Jugar: 2 opciones -->
@@ -875,6 +875,9 @@ img { -ms-interpolation-mode: bicubic; }
                                 <div class="cc-btn cc-btn-small" id="btn-wsmode-toggle">{{STR:settings.net.wsAuto}}</div>
                             </div>
 
+                            <div class="cc-label">{{STR:settings.net.authState}}</div>
+                            <div class="settings-state" id="auth-state">&mdash;</div>
+
                             <div class="cc-label">{{STR:settings.net.persistence}}</div>
                             <div class="settings-state" id="store-tier">&mdash;</div>
 
@@ -894,7 +897,7 @@ img { -ms-interpolation-mode: bicubic; }
                             <div class="cc-text">
                                 <span class="cc-text-strong">{{STR:settings.about.creditsArt}}:</span> zNOoby, Samurai997, Z.ai<br>
                                 <span class="cc-text-strong">{{STR:settings.about.creditsAudio}}:</span> Gemini AI<br>
-                                <span class="cc-text-strong">{{STR:settings.about.creditsCode}}:</span> Trollhunters501, Z.ai, Gemini AI<br>
+                                <span class="cc-text-strong">{{STR:settings.about.creditsCode}}:</span> Trollhunters501, Z.ai, Gemini AI, Free Buff<br>
                                 <span class="cc-text-strong">{{STR:settings.about.creditsOrg}}:</span> Creadores Program Entertainment
                             </div>
 
@@ -909,6 +912,9 @@ img { -ms-interpolation-mode: bicubic; }
 
                             <div class="cc-label">{{STR:settings.about.donations}}</div>
                             <div class="cc-text">{{STR:settings.about.donationsText}}</div>
+                            <div class="cc-text" style="margin-top:8px;">
+                                <a href="https://paypal.me/Trollhunters501" target="_blank" rel="noopener">{{STR:settings.about.donatePaypal}}</a>
+                            </div>
                         </div>
 
                     </div>

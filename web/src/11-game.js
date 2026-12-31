@@ -1,4 +1,4 @@
-/* 11-game.js — Sesión de juego del cliente web.
+/* 11-game.js — Sesión de juego del cliente.
  *
  * Flujo completo al entrar a un servidor:
  *   1. WakeUp a la API (POST 0x00; resultado ignorado).

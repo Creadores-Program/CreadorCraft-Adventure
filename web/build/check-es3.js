@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* check-es3.js — Valida que el bundle del cliente web use solo sintaxis ES3.
+/* check-es3.js — Valida que el bundle del cliente use solo sintaxis ES3.
  * Adaptado del validador de RetroDualJS, PERO permite el USO de fetch(),
  * .then() y .catch(): el cliente exige la cadena fetch > XHR > ActiveX
  * (solo se crean Promesas de terceros, nunca `new Promise`).

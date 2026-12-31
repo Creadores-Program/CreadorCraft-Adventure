@@ -1,8 +1,11 @@
 /* 06-auth.js — Cliente de la API de autenticación binaria
  * (CreadorCraft-Adventure-Auth, alojada en Render):
  *
- *   POST /wakeup      -> 1 byte 0x00, se IGNORA la respuesta (despertar
- *                        el servicio gratuito de Render; puede dar error).
+ *   POST /wakeup      -> 1 byte 0x00 (despertar el servicio gratuito de
+ *                        Render). Si no hay respuesta válida (red/5xx)
+ *                        reintenta cada 30 s hasta confirmar 2xx; el
+ *                        estado (waking/online/retrying) se expone a la
+ *                        UI sin bloquear los menús.
  *   POST /login       -> cuerpo: código de 6 bytes (el que envía el bot de
  *                        Discord). Respuesta: [u8 nombreLen][nombre][32B
  *                        MasterToken].
@@ -17,21 +20,86 @@
     function CCAAuth(base) {
         this.base = base || (CCAW.config && CCAW.config.authBase) ||
                     'https://creadorcraft-adventure-auth.onrender.com';
-        this.lastWake = 0;
+        /* Estado del servicio de cuentas expuesto a la UI:
+         *   'idle'     - aún no se ha pedido ningún wakeup
+         *   'waking'   - petición en vuelo
+         *   'online'   - confirmado en línea (HTTP 2xx)
+         *   'retrying' - fallo de red/5xx: reintento programado (30 s) */
+        this.wakeState = 'idle';
+        this._wakeListeners = [];
+        this._wakeBusy = false;
+        this._wakeTimer = null;
+        this.lastOnline = 0;
     }
 
-    /** POST /wakeup. Siempre "tiene éxito": los errores se ignoran. */
+    /* Reintento cada 30 s exactos y revalidación del estado "online"
+     * tras 5 min (el servicio gratuito de Render vuelve a dormirse). */
+    CCAAuth.WAKE_RETRY_MS = 30000;
+    CCAAuth.WAKE_ONLINE_TTL = 300000;
+
+    /** Suscribe fn(estado) a los cambios de wakeState ('waking',
+     *  'online', 'retrying'). Nunca bloquea el flujo local. */
+    CCAAuth.prototype.addWakeListener = function (fn) {
+        if (typeof fn === 'function') { this._wakeListeners.push(fn); }
+    };
+
+    CCAAuth.prototype.getWakeState = function () {
+        return this.wakeState;
+    };
+
+    CCAAuth.prototype._setWakeState = function (state) {
+        this.wakeState = state;
+        var i;
+        for (i = 0; i < this._wakeListeners.length; i++) {
+            try { this._wakeListeners[i](state); } catch (e) { /* UI rota: seguir */ }
+        }
+    };
+
+    /** POST /wakeup con reintentos automáticos: si falla por falta de
+     *  respuesta (error de red, HTTP 5xx o estado no válido), programa
+     *  un reintento con window.setTimeout cada 30 s hasta confirmar el
+     *  backend en línea (HTTP 2xx: 200/204 del servicio activo). */
     CCAAuth.prototype.wakeup = function () {
-        var self = this;
         var now = Date.now();
-        /* Anti-spam de cortesía: máximo 1 wakeUp cada 30s en esta sesión. */
-        if (now - this.lastWake < 30000) { return; }
-        this.lastWake = now;
+        /* Cadena activa: petición en vuelo o reintento ya programado
+         * (nunca se lanzan cadenas duplicadas). */
+        if (this._wakeBusy || this._wakeTimer !== null) { return; }
+        /* En línea y confirmado hace poco: no re-despertar. */
+        if (this.wakeState === 'online' &&
+            now - this.lastOnline < CCAAuth.WAKE_ONLINE_TTL) { return; }
+        this._wakeAttempt();
+    };
+
+    CCAAuth.prototype._wakeAttempt = function () {
+        var self = this;
+        this._wakeBusy = true;
+        this._setWakeState('waking');
         try {
             CCAW.http.post(this.base + '/wakeup', [0x00], function (res) {
-                /* Se ignora si fue correcta o error (servicio gratuito). */
+                self._wakeBusy = false;
+                if (res && res.status >= 200 && res.status < 300) {
+                    /* Servicio activo confirmado: dejar de reintentar. */
+                    self.lastOnline = Date.now();
+                    self._setWakeState('online');
+                    return;
+                }
+                self._scheduleWakeRetry();
             });
-        } catch (e) { /* ignorado a propósito */ }
+        } catch (e) {
+            this._wakeBusy = false;
+            this._scheduleWakeRetry();
+        }
+    };
+
+    /** Reintento en 30 s (un solo timer encadenado, ES3 puro). */
+    CCAAuth.prototype._scheduleWakeRetry = function () {
+        var self = this;
+        this._setWakeState('retrying');
+        if (this._wakeTimer) { window.clearTimeout(this._wakeTimer); }
+        this._wakeTimer = window.setTimeout(function () {
+            self._wakeTimer = null;
+            self._wakeAttempt();
+        }, CCAAuth.WAKE_RETRY_MS);
     };
 
     /**

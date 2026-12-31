@@ -124,5 +124,10 @@
   "settings.about.github": "GitHub repository",
   "settings.about.discord": "Official Discord",
   "settings.about.donations": "Donations",
-  "settings.about.donationsText": "Every donation goes entirely to improving the game, maintaining the official server, publishing the game on official platforms and benefiting the project. CreadorCraft Adventure will never show annoying ads to fund itself."
+  "settings.about.donationsText": "Every donation goes entirely to improving the game, maintaining the official server, publishing the game on official platforms and benefiting the project. CreadorCraft Adventure will never show annoying ads to fund itself.",
+  "settings.net.authState": "Account service (auth)",
+  "settings.net.authWaking": "Waking up…",
+  "settings.net.authOnline": "Online",
+  "settings.net.authRetrying": "Retrying (every 30 s)…",
+  "settings.about.donatePaypal": "Donate via PayPal"
 }

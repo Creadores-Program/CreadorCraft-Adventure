@@ -187,7 +187,7 @@
 
     /* ============ Decodificación ligera (sniffing servidor -> cliente) ============
      * El motor RetroDual2D aplica los paquetes completos vía
-     * parseServerPacket(); esta capa solo extrae lo que el CLIENTE WEB
+     * parseServerPacket(); esta capa solo extrae lo que el CLIENTE
      * necesita por sí mismo: opcode, desconexión (motivo) y pings. */
 
     /** Devuelve { op:number, reason?:string } (reason solo en DISCONNECT). */

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* build.js — Build del cliente web de CreadorCraft Adventure.
+/* build.js — Build del cliente de CreadorCraft Adventure.
  *
  * Localización ESTÁTICA en tiempo de compilación: las traducciones de
  * web/lang/*.json se inyectan en web/index.tpl.html generando una página

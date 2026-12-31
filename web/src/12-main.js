@@ -1,4 +1,4 @@
-/* 12-main.js — Arranque del cliente web (compatible con DOMContentLoaded
+/* 12-main.js — Arranque del cliente (compatible con DOMContentLoaded
  * de navegadores modernos y onload de navegadores ES3). */
 (function (window) {
     'use strict';

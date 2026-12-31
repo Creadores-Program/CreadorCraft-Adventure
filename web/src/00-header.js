@@ -1,5 +1,5 @@
 /*!
- * CreadorCraft Adventure — Cliente Web (ES3 / HTML 2009)
+ * CreadorCraft Adventure — Cliente (ES3 / HTML 2009)
  * (c) 2026 Creadores Program Entertainment
  * https://github.com/Creadores-Program/CreadorCraft-Adventure
  *

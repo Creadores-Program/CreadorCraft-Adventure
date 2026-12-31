@@ -1,6 +1,6 @@
-# CreadorCraft Adventure — Cliente Web
+# CreadorCraft Adventure — Cliente
 
-Cliente web oficial de **CreadorCraft Adventure** (Creadores Program Entertainment), construido con retrocompatibilidad estricta: **ECMAScript 3**, **HTML 2009** y **CSS 2009**.
+Cliente oficial de **CreadorCraft Adventure** (Creadores Program Entertainment), construido con retrocompatibilidad estricta: **ECMAScript 3**, **HTML 2009** y **CSS 2009**.
 
 ## Características
 
@@ -60,7 +60,7 @@ web/
 # 1) Motor (web/build copia RetroDualJS/dist/retrodual2d*.js)
 cd RetroDualJS && npm install && bash build/build.sh && cd ..
 
-# 2) Cliente web
+# 2) Cliente
 cd web && npm install && node build/build.js
 
 # 3) Tests de paridad del protocolo
