@@ -228,6 +228,28 @@ img { -ms-interpolation-mode: bicubic; }
     z-index: 6;
 }
 
+/* ---------- Cinemáticas de fondo del menú principal ---------- */
+/* Capa SIEMPRE detrás del título (title.png) y de los botones
+ * (Jugar/Configuración/Cuenta): primer hijo de #screen-menu, sin
+ * z-index; .center-col (posicionado y posterior en el DOM) se pinta
+ * encima (apilamiento CSS 2.1). Nunca opaca la UI: es solo un fondo
+ * con zoom lento y desplazamiento suave animados por JS
+ * (13-cinematics.js). Oculta hasta que la primera escena está
+ * COMPLETAMENTE cargada (clase cine-ready añadida por JS). */
+#cinematics {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    overflow: hidden;
+    visibility: hidden;
+}
+#cinematics.cine-ready { visibility: visible; }
+#cinematics .cine-img {
+    position: absolute;
+    border: 0;
+    opacity: 0;
+    -ms-interpolation-mode: bicubic;
+}
+
 /* ---------- Pantalla de carga / menú ---------- */
 .title-img {
     display: block;
@@ -554,6 +576,10 @@ img { -ms-interpolation-mode: bicubic; }
 
     <!-- Menú principal: 3 opciones -->
     <div id="screen-menu" class="screen">
+        <!-- Cinemáticas de fondo: DETRÁS del título y de los botones.
+             13-cinematics.js las precarga, rota cada 2 min y limpia sus
+             timers al salir; nunca muestra una escena a medias. -->
+        <div id="cinematics"></div>
         <div class="center-col"><div class="center-col-inner"><div class="center-col-cell">
             <img class="title-img" src="../assets/title.png" alt="CreadorCraft Adventure">
             <div class="menu-buttons">
