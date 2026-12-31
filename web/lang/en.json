@@ -129,5 +129,6 @@
   "settings.net.authWaking": "Waking up…",
   "settings.net.authOnline": "Online",
   "settings.net.authRetrying": "Retrying (every 30 s)…",
-  "settings.about.donatePaypal": "Donate via PayPal"
+  "settings.about.donatePaypal": "Donate via PayPal",
+  "settings.net.platform": "Detected platform"
 }

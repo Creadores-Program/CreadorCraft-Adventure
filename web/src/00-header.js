@@ -9,7 +9,9 @@
  *   02-buf.js       - CCABuf: lector/escritor binario Big-Endian (UTF-8 manual)
  *   03-http.js      - Cadena HTTP: fetch > XMLHttpRequest > ActiveXObject
  *   04-ws.js        - WebSocket con cadena de fallbacks de constructores
- *   05-proto.js     - DataPackets del protocolo (paridad con ProtocolLib)
+ *   05-proto.js     - DataPackets del protocolo + byte de plataforma
+ *                     detectada del LoginDatapacket (paridad con
+ *                     Protocol-Doc / ProtocolLib; respaldo 0x12 Web)
  *   06-auth.js      - API de autenticación (wakeup/login/get-ticket)
  *   07-store.js     - Persistencia: IndexedDB > localStorage > sessionStorage/cookies > memoria
  *   08-audio.js     - Clic de UI + música del menú (.ogg con respaldo silencioso)

@@ -242,9 +242,21 @@
         var started = CCAW.ws.connect(session.addr, {
             onOpen: function () {
                 if (!self.session) { return; }
-                /* LoginDatapacket: plataforma WEB + idioma estático del build. */
+                /* LoginDatapacket: plataforma DETECTADA (byte oficial de
+                 * Protocol-Doc; respaldo 0x12 Web si no se puede
+                 * determinar) + idioma estático del build. */
                 var lang = (CCAW.config && CCAW.config.lang) || 'en';
-                CCAW.ws.send(CCAW.proto.encodeLogin(CCAW.proto.PLATFORM.WEB, lang, self.session.ticket));
+                var platform = CCAW.proto.detectPlatform();
+                if (CCAW.config && CCAW.config.debug) {
+                    var info = CCAW.proto.platformInfo();
+                    try {
+                        if (window.console && typeof window.console.log === 'function') {
+                            window.console.log('[CCA] Login plataforma: ' +
+                                info.hex + ' (' + info.name + ')');
+                        }
+                    } catch (e) { /* consola ausente: ignorado */ }
+                }
+                CCAW.ws.send(CCAW.proto.encodeLogin(platform, lang, self.session.ticket));
                 CCAW.ws.startWatchdog(120000, function () {
                     self._onDisconnected(self.str('game.timeout'), true);
                 });

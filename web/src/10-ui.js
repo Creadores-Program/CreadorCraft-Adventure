@@ -547,6 +547,14 @@
             this._setText(wsEl, txt);
         }
 
+        /* Plataforma detectada (byte del LoginDatapacket): ID hex +
+         * nombre oficial; solo diagnóstico, no afecta al login. */
+        var plEl = $('platform-state');
+        if (plEl) {
+            var pinfo = CCAW.proto.platformInfo();
+            this._setText(plEl, pinfo.hex + ' \u2014 ' + pinfo.name);
+        }
+
         /* Almacenamiento: nivel activo + entradas guardadas. */
         var tierEl = $('store-tier');
         if (tierEl) {
