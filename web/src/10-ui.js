@@ -55,11 +55,20 @@
         } else if (this.splashDone) {
             CCAW.audio.startMenuMusic();
         }
-        /* Cinemáticas de fondo: SOLO en el menú principal; al salir de
-         * él, stop() limpia TODOS sus timers (13-cinematics.js). */
+        /* Cinemáticas de fondo: activas en TODOS los menús (principal,
+         * Jugar, Configuración, Cuenta y Servidores de comunidad);
+         * start() es idempotente, así que al navegar entre ellos la
+         * escena sigue de fondo sin reiniciarse. Al salir de los menús
+         * (carga de servidor/juego), stop() oculta la capa y limpia
+         TODOS sus timers (13-cinematics.js). */
         if (CCAW.cinematics) {
-            if (id === 'screen-menu') { CCAW.cinematics.start(); }
-            else { CCAW.cinematics.stop(); }
+            if (id === 'screen-menu' || id === 'screen-play' ||
+                id === 'screen-settings' || id === 'screen-account' ||
+                id === 'screen-servers') {
+                CCAW.cinematics.start();
+            } else {
+                CCAW.cinematics.stop();
+            }
         }
         /* Recentrar/ajustar al tamaño de ventana de la pantalla mostrada. */
         this._fixCentering();

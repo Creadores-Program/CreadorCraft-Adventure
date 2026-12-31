@@ -1,23 +1,28 @@
-/* 13-cinematics.js — Cinemáticas de fondo del menú principal.
+/* 13-cinematics.js — Cinemáticas de fondo de los menús.
  *
  * Assets: assets/cinematics/{dawn,noon,dusk,night,storm}.png
  * (960x540, generadas a partir de los sprites del juego: personaje,
  * sol, luna, nubes y bloques).
  *
  * Reglas de esta capa:
- *   - Va SIEMPRE detrás del título (title.png) y de los botones
- *     (Jugar/Configuración/Cuenta): es el primer hijo de #screen-menu,
- *     sin z-index, y la UI se pinta encima (apilamiento CSS 2.1).
- *     Nunca opaca el contenido: solo fundidos y movimiento sutil
- *     (zoom lento + desplazamiento suave por transformaciones).
- *   - Rotación cada 2 minutos exactos (120000 ms).
+ *   - Capa COMPARTIDA: #cinematics es hijo directo de #app (antes de
+ *     las pantallas) y sigue de fondo en TODOS los menús (principal,
+ *     Jugar, Configuración, Cuenta y Servidores de comunidad). Va
+ *     SIEMPRE detrás del título (title.png) y de los botones, sin
+ *     z-index; las pantallas posteriores se pintan encima
+ *     (apilamiento CSS 2.1) y los paneles opacos tapan con su propio
+ *     fondo. Nunca opaca el contenido: solo fundidos y movimiento
+ *     sutil (zoom lento + desplazamiento suave por transformaciones).
+ *   - Rotación cada 2 minutos exactos (120000 ms); sigue rotando
+ *     mientras el usuario navega entre los menús (start es idempotente).
  *   - NUNCA se muestra una escena a medias: la siguiente se
  *     precarga en un Image oculto y el cambio solo se ejecuta cuando
  *     está completamente cargada (complete && naturalWidth > 0).
  *   - Si falla la carga de una escena se reintenta con un respaldo
  *     seguro (la siguiente no fallada) SIN romper la escena actual.
- *   - Al salir del menú principal (stop) se limpian TODOS los
- *     intervalos y timers y se invalidan los callbacks en vuelo.
+ *   - Al salir de los menús (stop: carga de servidor / juego) se
+ *     oculta la capa, se limpian TODOS los intervalos y timers y se
+ *     invalidan los callbacks en vuelo.
  *
  * Compatibilidad ES3/2009: sin let/const, arrow, class ni Promise;
  * transformaciones con prefijos de proveedor; opacity con filtro IE.
@@ -318,6 +323,11 @@
         if (!c) { return; }   /* plantilla sin cinemáticas: no-op seguro */
         this.container = c;
         this.active = true;
+        /* Restaura la visibilidad de la capa (stop() la ocultó al salir
+         * de los menús): al quitar el valor inline vuelven a mandar las
+         * reglas de #cinematics/#cinematics.cine-ready del CSS, así que
+         * la primera visita sigue oculta hasta cargar la escena completa. */
+        try { c.style.visibility = ''; } catch (e) { }
         this._gen++;
         var gen = this._gen;
         if (!this._imgA) {
@@ -356,7 +366,12 @@
             this._preload.onerror = null;
             this._preload = null;
         }
-        /* Normaliza el fundido interrumpido (invisible: pantalla oculta). */
+        /* Oculta la capa: las pantallas fuera de los menús (carga de
+         * servidor, juego) muestran su propio fondo, no la cinemática. */
+        if (this.container) {
+            try { this.container.style.visibility = 'hidden'; } catch (e) { }
+        }
+        /* Normaliza el fundido interrumpido (invisible: capa oculta). */
         if (this._front) {
             this._setOpacity(this._front, 1);
             this._setOpacity(this._front === this._imgA ? this._imgB : this._imgA, 0);
