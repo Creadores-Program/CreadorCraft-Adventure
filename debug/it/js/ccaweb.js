@@ -1675,6 +1675,7 @@
         this._bridgeCache = null;       /* puente nativo ccaNativeAudio (app) */
         this._bridgeDead = false;       /* el puente falló: usar HTML */
         this._nativeMusic = false;      /* la música suena por el puente */
+        this._nativeRetries = 0;        /* chequeos fallidos de descarga */
     }
 
     CCAAudio.prototype._makeAudio = function (src, loop) {
@@ -1835,6 +1836,7 @@
             /* Precarga del clic (pequeño) para que suene ya desde el
              * primer toque aunque la música siga descargándose. */
             try { b.preload(this._absUrl(this._audioUrl('click'))); } catch (e2) { }
+            try { b.preload(this._absUrl(this._audioUrl('menu'))); } catch (e3) { }
         }
         return b;
     };
@@ -2013,8 +2015,10 @@
             if (r === 1 || r === 2) {
                 this._nativeMusic = true;
                 if (r === 2) {
-                    /* Descargando (~3.5 MB): verificar a los 30 s; si el
-                     * archivo no llegó (red caída), caer al camino HTML. */
+                    /* Descargando (~3.5 MB, más en conexiones lentas):
+                     * verificar cada 30 s hasta 4 veces (~2 min); el
+                     * estado 3 (descargando) NO cuenta como fallo. */
+                    this._nativeRetries = 0;
                     var self2 = this;
                     window.setTimeout(function () { self2._checkNativeMusic(); }, 30000);
                 }
@@ -2052,16 +2056,25 @@
         } catch (e) { /* silencio seguro */ }
     };
 
-    /** Verificación diferida del puente nativo: si a los 30 s la música
-     *  no está sonando ni descargada (descarga fallida), el puente queda
-     *  muerto y la música retoma por el camino HTML (sin romper nada). */
+    /** Verificación diferida del puente nativo: cada 30 s hasta 4 veces
+     *  (~2 min; menu.ogg son 3.5 MB y en conexiones lentas tarda).
+     *  musicStatus: 2 sonando | 1 cacheada | 3 descargando -> bien.
+     *  Tras 4 chequeos con "nada" se cancela la intención nativa (sin
+     *  stopMusic() la descarga tardía arrancaría MediaPlayer y se
+     *  oiría DOBLE) y la música retoma por el camino HTML. */
     CCAAudio.prototype._checkNativeMusic = function () {
         if (this._bridgeDead || !this._nativeMusic) { return; }
         var bridge = this._bridge();
         if (!bridge) { return; }
         var st = 0;
         try { st = bridge.musicStatus(); } catch (e) { st = 0; }
-        if (st >= 1) { return; }   /* activo o cacheado: todo bien */
+        if (st >= 1) { this._nativeRetries = 0; return; }   /* sonando, cacheada o descargando: bien */
+        this._nativeRetries++;
+        if (this._nativeRetries < 4) {
+            var self = this;
+            window.setTimeout(function () { self._checkNativeMusic(); }, 30000);
+            return;
+        }
         /* Cancelar la intención nativa ANTES de caer al HTML: la
          * descarga de Java puede terminar mas tarde y, si siguiera
          * pedida (musicWanted), MediaPlayer arrancaria solo y se
