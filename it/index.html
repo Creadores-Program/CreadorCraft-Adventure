@@ -228,6 +228,20 @@ img { -ms-interpolation-mode: bicubic; }
     z-index: 6;
 }
 
+/* ---------- Audio de la UI (elementos ocultos) ---------- */
+/* 08-audio.js crea los <audio> dinámicamente y los añade al DOM
+ * ocultos: el WebView de Android 4 NO reproduce medios que no están
+ * en el documento. Fuera de pantalla (position absoluta negativa),
+ * nunca display:none: algunos WebKit antiguos pausan medios ocultos
+ * de esa forma. */
+.ccaw-audio {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    width: 1px;
+    height: 1px;
+}
+
 /* ---------- Cinemáticas de fondo de los menús ---------- */
 /* Capa COMPARTIDA detrás de la UI de TODOS los menús (principal,
  * Jugar, Configuración, Cuenta y Servidores): hijo directo de #app
