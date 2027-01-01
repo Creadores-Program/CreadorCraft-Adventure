@@ -15,21 +15,21 @@ android {
         versionCode 1
         versionName "1.0.0-beta"
     }
-    /*signingConfigs {
+    signingConfigs {
         debug {
             storeFile file('CreadorCraft.keystore')
             storePassword System.getenv("CREADORCRAFTKEYCONTREAPP")
             keyAlias "CreadorCraftkey"
             keyPassword System.getenv("CREADORCRAFTKEYCONTREAPP")
         }
-    }*/
+    }
     buildTypes {
         debug {
-            //signingConfig signingConfigs.debug
+            signingConfig signingConfigs.debug
         }
         release {
-            //signingConfig signingConfigs.debug
-            //minifyEnabled false
+            signingConfig signingConfigs.debug
+            minifyEnabled false
         }
     }
     lint {
