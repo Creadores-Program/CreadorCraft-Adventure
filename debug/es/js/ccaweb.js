@@ -1606,17 +1606,35 @@
  *  - Música del menú (assets/audio/menu.ogg): instrumental medieval épica
  *    con fade-in de bajo a alto. Ambos .ogg son Vorbis (decodificable
  *    desde Android 2.3, a diferencia de Opus que llega en Android 5).
- *  - Compatibilidad con WebViews antiguos (Android 4):
- *      * El <audio> se crea con la URL REAL en el constructor: con
- *        `new Audio('')` el src vacio se resuelve contra la pagina y
- *        el WebKit antiguo dispara 'error' al instante, marcando el
- *        elemento como muerto (silencio total, tambien el clic).
- *      * Se anade OCULTO al DOM (.ccaw-audio): el WebView de Android 4
- *        no reproduce medios que no estan en el documento.
- *      * Se llama load() tras fijar el src (preload no basta alli).
- *      * 'ended' reinicia la musica (el .loop no siempre se respeta)
- *        y rearma el clic con load() (un <audio> terminado no siempre
- *        acepta currentTime=0 + play en WebKit antiguo).
+ *
+ *  - CAUSA RAÍS del audio roto en Android 4: el WebView de Android < 5
+ *    (WebKit hasta 4.3; Chromium 30 aún problemático en 4.4) tiene el
+ *    pipeline de <audio> HTML5 ROTO: play() no suena aunque no lance
+ *    ningún error, y en <= 4.1 exige gesto de usuario sin forma de
+ *    desactivarlo (setMediaPlaybackRequiresUserGesture es API 17+).
+ *    Desde Android 5 el WebView es Chromium moderno y <audio> funciona
+ *    (verificado en Android 8). API incompatible => TODA la familia
+ *    <audio>/play()/volume en esos WebView; versiones afectadas:
+ *    Android 2.2–4.4 (WebView pre-Chromium-37). Workaround clásico
+ *    documentado: reproducir con un <video> OCULTO (la ruta del
+ *    reproductor de vídeo de esos WebKit sí funciona).
+ *    El MainActivity expone la versión REAL de Android en el UA
+ *    (Build.VERSION.RELEASE) para que esto sea detectable.
+ *  - Modo LEGACY (Android < 5 detectado por UA):
+ *      * Medios creados como <video> oculto (no <audio>).
+ *      * Volumen final directo, SIN fades (esos WebKit pueden aplicar
+ *        el volumen solo al iniciar la reproducción: un fade desde 0
+ *        dejaría la música inaudible para siempre).
+ *      * El clic PAUSA la música y la reanuda al terminar ('ended'):
+ *        esos WebView reproducen UNA instancia de media a la vez y su
+ *        duck por volumen no se oye (reemplaza al duck normal).
+ *  - Todos los modos: el medio se crea con la URL REAL (con
+ *    `new Audio('')` el src vacío mata el elemento en WebKit antiguo),
+ *    se añade OCULTO al DOM (.ccaw-audio: esos WebView no reproducen
+ *    medios fuera del documento), se llama load() (preload no basta),
+ *    'ended' reinicia la música (loop no siempre se respeta) y rearma
+ *    el clic con load() (un medio terminado no siempre acepta
+ *    currentTime=0 + play en WebKit antiguo).
  *  - Autoplay: sin trucos. Si el navegador lo bloquea (fuera de PWA/WebApp),
  *    el audio arranca en el primer botón que pulse el usuario.
  */
@@ -1635,12 +1653,22 @@
         this._pendingRetry = false;
         this._unduckTimer = null;     /* efecto reproductor: retraso del fadeIn */
         this._unduckFade = null;       /* efecto reproductor: fadeIn de vuelta */
+        this._legacyCache = undefined; /* ¿WebView Android < 5? (memoizado) */
+        this._resumeAfterClick = false; /* legacy: el clic pausó la música */
     }
 
     CCAAudio.prototype._makeAudio = function (src, loop) {
         var a;
         try {
-            if (typeof window.Audio === 'function') {
+            if (this._legacyAndroid()) {
+                /* Android < 5: pipeline de <audio> HTML5 ROTO en ese
+                 * WebView; el workaround clásico es un <video> oculto,
+                 * que suena por la ruta del reproductor de vídeo. */
+                a = window.document.createElement('video');
+                /* Nunca a pantalla completa ni con controles propios. */
+                try { a.setAttribute('webkit-playsinline', ''); } catch (e0) { }
+                try { if (typeof a.controls !== 'undefined') { a.controls = false; } } catch (e1) { }
+            } else if (typeof window.Audio === 'function') {
                 /* CON la URL real: `new Audio('')` deja un src vacio que
                  * el WebKit antiguo (Android 4) resuelve contra la pagina
                  * y falla al instante con 'error' -> elemento muerto y
@@ -1707,6 +1735,23 @@
         return v / 100;
     };
 
+    /* ¿WebView de Android < 5? (Android 2.2–4.4: <audio> HTML5 roto;
+     * ver cabecera). Detectado por la versión de Android del UA — el
+     * MainActivity del cliente nativo expone la versión REAL
+     * (Build.VERSION.RELEASE); los navegadores la llevan de serie. */
+    CCAAudio.prototype._legacyAndroid = function () {
+        if (this._legacyCache !== undefined) { return this._legacyCache; }
+        var legacy = false;
+        try {
+            var nav = window.navigator;
+            var ua = nav && nav.userAgent ? String(nav.userAgent) : '';
+            var m = ua.match(/Android\s+(\d+)/);
+            if (m && m[1]) { legacy = parseInt(m[1], 10) < 5; }
+        } catch (e) { legacy = false; }
+        this._legacyCache = legacy;
+        return legacy;
+    };
+
     /** Silencio total (ajuste muteAll): apaga música y clics. */
     CCAAudio.prototype._muted = function () {
         var st = CCAW.theme && CCAW.theme.settings;
@@ -1743,34 +1788,75 @@
      * suena el clic (como al llegar una notificación) y hace fadeIn
      * al terminar el clic. */
     CCAAudio.prototype.playClick = function () {
+        var self = this;
         if (!this._clickAudio) {
             var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
             this._clickAudio = this._makeAudio(base + '/audio/click.ogg', false);
             this._silence(this._clickAudio);
             var ca = this._clickAudio;
-            on(ca, 'ended', function () { ca._ccawEnded = true; });
+            on(ca, 'ended', function () {
+                ca._ccawEnded = true;
+                /* Legacy: el clic pausó la música; al terminar se reanuda. */
+                self._resumeMusicNow();
+            });
+            on(ca, 'error', function () {
+                /* El clic no puede sonar (p. ej. media única ocupada):
+                 * devolver la música para no dejarla muda. */
+                self._resumeMusicNow();
+            });
         }
         var a = this._clickAudio;
         if (!a || a._ccaw_dead) { return; }
         if (this._muted()) { return; }
         try { a.volume = this._vol('clickVol'); } catch (e) { }
         if (a._ccawEnded) {
-            /* WebKit antiguo: un <audio> ya terminado no siempre acepta
+            /* WebKit antiguo: un medio ya terminado no siempre acepta
              * currentTime=0 + play; load() lo rearma (desde cache). */
             a._ccawEnded = false;
             try { if (typeof a.load === 'function') { a.load(); } } catch (e) { }
         }
         try { a.currentTime = 0; } catch (e) { }
+        var legacy = this._legacyAndroid();
+        if (legacy) {
+            /* Esos WebView reproducen UNA instancia de media a la vez y
+             * su duck por volumen no se oye: el clic PAUSA la música y
+             * 'ended'/'error' la reanuda (reemplaza al duck normal). */
+            var m = this.menuAudio;
+            if (m && !m._ccaw_dead && !this.menuFading && this._musicWanted) {
+                try {
+                    if (!m.paused) { m.pause(); this._resumeAfterClick = true; }
+                } catch (e) { }
+            }
+        }
         try {
             var p = a.play();
-            if (p && typeof p['catch'] === 'function') { p['catch'](function () { }); }
-        } catch (e) { /* sin audio disponible: silencio seguro */ }
-        this._duckMenuMusic();
+            if (p && typeof p['catch'] === 'function') {
+                var s2 = this;
+                p['catch'](function () { s2._resumeMusicNow(); });
+            }
+        } catch (e) {
+            this._resumeMusicNow();  /* silencio seguro y música intacta */
+        }
+        if (!legacy) { this._duckMenuMusic(); }
+    };
+
+    /** Reanuda la música si el clic legacy la había pausado. */
+    CCAAudio.prototype._resumeMusicNow = function () {
+        if (!this._resumeAfterClick) { return; }
+        this._resumeAfterClick = false;
+        var m = this.menuAudio;
+        if (m && !m._ccaw_dead && this._musicWanted) {
+            try {
+                var p = m.play();
+                if (p && typeof p['catch'] === 'function') { p['catch'](function () { }); }
+            } catch (e) { /* silencio seguro */ }
+        }
     };
 
     /** Efecto reproductor: la música baja durante el clic. */
     CCAAudio.prototype._duckMenuMusic = function () {
         var m = this.menuAudio, self = this;
+        if (this._legacyAndroid()) { return; }  /* duck por pausa, no por volumen */
         if (!m || m._ccaw_dead || !this._musicWanted) { return; }
         try { if (m.paused) { return; } } catch (e) { return; }
         if (this._unduckTimer) { window.clearTimeout(this._unduckTimer); this._unduckTimer = null; }
@@ -1818,7 +1904,10 @@
         var a = this.menuAudio;
         if (!a || a._ccaw_dead) { return; }
         try {
-            a.volume = 0.0;
+            /* Legacy: volumen FINAL directo (esos WebKit pueden aplicar
+             * el volumen solo al iniciar: empezar en 0 y subirlo con el
+             * fade dejaría la música inaudible para siempre). */
+            a.volume = this._legacyAndroid() ? this._vol('musicVol') : 0.0;
             var p = a.play();
             if (p && typeof p.then === 'function') {
                 p.then(function () { self._fadeIn(); }, function () {
@@ -1839,6 +1928,11 @@
     CCAAudio.prototype._fadeIn = function () {
         var self = this, a = this.menuAudio;
         if (!a || this._fadeTimer) { return; }
+        if (this._legacyAndroid()) {
+            /* Sin fade (ver startMenuMusic): volumen final directo. */
+            try { a.volume = this._vol('musicVol'); } catch (e) { }
+            return;
+        }
         var vol = 0.0, target = this._vol('musicVol');
         this._fadeTimer = window.setInterval(function () {
             if (!self._musicWanted) {
@@ -1868,6 +1962,15 @@
             this._fadeTimer = null;
         }
         if (!a || this.menuFading) { return; }
+        if (this._legacyAndroid()) {
+            /* El fade por volumen no se oye en esos WebKit: parada
+             * inmediata y limpia. */
+            this._resumeAfterClick = false;
+            try { a.pause(); } catch (e) { }
+            try { a.currentTime = 0; } catch (e) { }
+            this.menuFading = false;
+            return;
+        }
         this.menuFading = true;
         var vol;
         try { vol = a.volume; } catch (e) { vol = 0; }
