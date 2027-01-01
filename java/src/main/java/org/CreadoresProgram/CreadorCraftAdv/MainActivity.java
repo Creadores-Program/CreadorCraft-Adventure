@@ -21,6 +21,7 @@ public class MainActivity extends Application {
     public void start(final Stage stage) throws Exception {
         WebView webView = new WebView();
         final WebEngine engine = webView.getEngine();
+        final DiscordRichPresenceClient discordRpc = new DiscordRichPresenceClient("1180242084049985577");
         String lang = java.util.Locale.getDefault().getLanguage();
         String code = (lang != null && (lang.startsWith("es") || lang.startsWith("pt") || lang.startsWith("it") || lang.startsWith("fr")))
             ? lang.substring(0, 2).toLowerCase(java.util.Locale.US)
@@ -60,6 +61,9 @@ public class MainActivity extends Application {
         stage.setOnCloseRequest(event -> {
             engine.getLoadWorker().cancel();
             engine.load(null);
+            if(discordRpc != null){
+                discordRpc.close();
+            }
         });
         stage.setMinWidth(800);
         stage.setMinHeight(480);
