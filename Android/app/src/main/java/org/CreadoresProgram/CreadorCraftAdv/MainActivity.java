@@ -20,12 +20,10 @@ import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import java.io.InputStream;
 import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.util.Locale;
@@ -101,32 +99,6 @@ public class MainActivity extends Activity {
                 }
                 return true;
             }
-            /* Audio servido desde el APK (assets/audio/*.ogg):
-             *  - El WebView de Android 4.0-4.1 tiene un bug documentado
-             *    por el que los medios HTML5 NO se reproducen sobre
-             *    HTTPS, y la web vive en GitHub Pages; con los bytes
-             *    locales el reproductor nunca toca la red.
-             *  - De paso, el sonido funciona sin conexión.
-             *  - Si algo falla (asset ausente), se devuelve null y el
-             *    WebView lo carga por red como siempre.
-             * Se implementa la sobrecarga (WebView, String): en
-             * API 21+ sigue invocándose si la de WebResourceRequest
-             * no está sobrescrita, y en API 11-20 es la única. */
-            @SuppressWarnings("deprecation")
-            @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
-                if (url != null && url.startsWith(URL_BASE) &&
-                        url.indexOf("/audio/") >= 0 && url.endsWith(".ogg")) {
-                    String name = url.substring(url.lastIndexOf('/') + 1);
-                    if (name.equals("menu.ogg") || name.equals("click.ogg")) {
-                        try {
-                            InputStream is = getAssets().open("audio/" + name);
-                            return new WebResourceResponse("audio/ogg", null, is);
-                        } catch (Throwable ignored) { /* respaldo: red */ }
-                    }
-                }
-                return null;
-            }
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 handler.proceed();
@@ -164,7 +136,11 @@ public class MainActivity extends Activity {
                 );
             }
         });
-        webSettings.setUserAgentString("Mozilla/5.0 (Linux; Android 13; CreadorCraft Launcher) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Mobile Safari/537.36 CreadorCraftLauncher/1.0 (Android)");
+        /* La versión REAL de Android en el UA (nunca una fija): el
+         * cliente web la usa para activar el workaround de audio de los
+         * WebView antiguos (Android < 5; ver web/src/08-audio.js) y la
+         * detección de plataforma del LoginDatapacket. */
+        webSettings.setUserAgentString("Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; CreadorCraft Launcher) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Mobile Safari/537.36 CreadorCraftLauncher/1.0 (Android)");
         webView.setBackgroundColor(0x16110B);
         String lang = java.util.Locale.getDefault().getLanguage();
         String code = (lang != null && (lang.startsWith("es") || lang.startsWith("pt") || lang.startsWith("it") || lang.startsWith("fr")))
