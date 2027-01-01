@@ -3,7 +3,6 @@ package org.CreadoresProgram.CreadorCraftAdv;
 import android.app.Activity;
 import android.content.ComponentCallbacks2;
 import android.content.Context;
-import android.content.res.AssetFileDescriptor;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.http.SslError;
@@ -26,6 +25,12 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.util.Locale;
@@ -36,13 +41,19 @@ public class MainActivity extends Activity {
     /* Puente de audio NATIVO expuesto a JS como window.ccaNativeAudio.
      * El WebView de Android < 5 tiene ROTO el pipeline de medios HTML5
      * (<audio> y <video>: play() no suena y no lanza error), asi que el
-     * sonido de la web se reproduce con MediaPlayer de Android, que
-     * funciona desde API 1 y decodifica OGG/Vorbis de serie. Los .ogg
-     * se leen de los assets del APK: el streaming remoto tambien falla
-     * en Android < 4.3 (su pila HTTP no soporta SNI, que GitHub Pages
-     * exige), asi que local es la unica ruta fiable en esos equipos.
+     * sonido se reproduce con MediaPlayer de Android (API 1+,
+     * decodifica OGG/Vorbis de serie).
+     *
+     * El audio se DESCARGA DE LA WEB como una API: JS pasa la URL
+     * absoluta del .ogg (p. ej. https://.../assets/audio/menu.ogg?v=1),
+     * el puente la baja con HttpURLConnection, la cachea en el cache de
+     * la app y reproduce el ARCHIVO ya descargado. El sonido vive en la
+     * web: cambiarlo = actualizar el archivo/subir la version ?v=2 del
+     * cliente web, SIN reconstruir el APK. Cache por URL: una version
+     * nueva de la URL es una descarga nueva.
      * Metodos synchronized: JS llama desde el hilo del puente y el
-     * ciclo de vida desde el hilo principal. */
+     * ciclo de vida desde el hilo principal; las descargas van a un
+     * Executor de un solo hilo para no bloquear nunca a JS. */
     private final NativeAudio nativeAudio = new NativeAudio();
     private static final String URL_BASE = "https://creadores-program.github.io/CreadorCraft-Adventure";
     @Override
@@ -312,19 +323,29 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    /* ================= Puente de audio nativo (MediaPlayer) =================
-     * API JS: hasNativeAudio() | playMusic(vol) | setMusicVolume(vol) |
-     *         stopMusic() | playClick(vol)   (vol: 0.0 - 1.0)
-     * web/src/08-audio.js los usa con preferencia sobre cualquier medio
-     * HTML5; si el puente no existe (navegador/PWA), la web sigue con
-     * su propia ruta de <audio>/<video>. */
+    /* ================= Puente de audio nativo (MediaPlayer + red) ============
+     * API JS (window.ccaNativeAudio):
+     *   int preload(url)         1 = listo o descarga en cola | 0 = fallo
+     *   int playMusic(url, vol)  1 = sonando | 2 = descargando (autoarranca
+     *                             al terminar) | 0 = fallo inmediato
+     *   int musicStatus()        2 = activo | 1 = cacheado | 0 = nada
+     *   void setMusicVolume(vol) | void stopMusic()
+     *   int playClick(url, vol)  1 = sonó | 2 = descargando | 0 = fallo
+     * (vol: 0.0 - 1.0). JS decide la URL (versionada con ?v=): ver
+     * web/src/08-audio.js y CCAW_CONFIG. */
 
     private class NativeAudio {
+
+        /* Descargas en serie, fuera del hilo del puente: JS nunca se
+         * bloquea (menu.ogg son ~3.5 MB). */
+        private final java.util.concurrent.ExecutorService io =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
 
         private MediaPlayer musicPlayer;
         private boolean musicWanted = false;
         private boolean pausedByActivity = false;
         private float musicVolume = 0.65f;
+        private String musicUrl = "";
 
         private float clampVolume(float v) {
             if (!(v > 0f)) { return 0f; }   /* cubre NaN y negativos */
@@ -332,47 +353,151 @@ public class MainActivity extends Activity {
             return v;
         }
 
-        /** MediaPlayer nuevo sobre un asset del APK (local: sin red). */
-        private MediaPlayer buildFromAssets(String assetPath) throws Exception {
-            MediaPlayer mp = new MediaPlayer();
-            AssetFileDescriptor afd = getAssets().openFd(assetPath);
+        /* ---------- Cache: archivo por URL (version incluida) ---------- */
+
+        private File fileFor(String url) {
             try {
-                mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-            } finally {
-                try { afd.close(); } catch (Throwable ignored) {}
+                File dir = new File(getCacheDir(), "audio");
+                if (!dir.exists()) { dir.mkdirs(); }
+                String base = url;
+                int slash = base.lastIndexOf('/');
+                if (slash >= 0) { base = base.substring(slash + 1); }
+                StringBuilder sb = new StringBuilder();
+                int i, n = base.length();
+                char c;
+                for (i = 0; i < n; i++) {
+                    c = base.charAt(i);
+                    if (Character.isLetterOrDigit(c) || c == '.' || c == '-' || c == '_') {
+                        sb.append(c);
+                    } else {
+                        sb.append('_');
+                    }
+                }
+                String name = sb.toString();
+                if (name.length() > 40) { name = name.substring(name.length() - 40); }
+                return new File(dir, name + "_" + Integer.toHexString(url.hashCode()));
+            } catch (Throwable t) {
+                return null;
             }
+        }
+
+        private boolean isCached(File f) {
+            return f != null && f.exists() && f.length() > 0;
+        }
+
+        /** Descarga HTTP del .ogg a un .tmp y renombre atomico. */
+        private boolean downloadTo(String url, File out) {
+            InputStream in = null;
+            FileOutputStream fos = null;
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) { return false; }
+                in = conn.getInputStream();
+                File tmp = new File(out.getParentFile(), out.getName() + ".tmp");
+                fos = new FileOutputStream(tmp);
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) { fos.write(buf, 0, n); }
+                fos.close();
+                fos = null;
+                if (tmp.length() == 0) { tmp.delete(); return false; }
+                if (out.exists()) { out.delete(); }
+                return tmp.renameTo(out);
+            } catch (Throwable t) {
+                return false;
+            } finally {
+                try { if (fos != null) { fos.close(); } } catch (Throwable ignored) {}
+                try { if (in != null) { in.close(); } } catch (Throwable ignored) {}
+                try { if (conn != null) { conn.disconnect(); } } catch (Throwable ignored) {}
+            }
+        }
+
+        /** Reproduce un archivo LOCAL ya descargado. */
+        private MediaPlayer playFile(File f, boolean loop, float vol) throws Exception {
+            MediaPlayer mp = new MediaPlayer();
+            FileInputStream fis = new FileInputStream(f);
+            try {
+                mp.setDataSource(fis.getFD());
+            } finally {
+                try { fis.close(); } catch (Throwable ignored) {}
+            }
+            mp.setLooping(loop);
+            mp.setVolume(vol, vol);
+            mp.prepare();
+            mp.start();
             return mp;
         }
 
-        @JavascriptInterface
-        public boolean hasNativeAudio() {
-            return true;
+        private void releaseMusic() {
+            try { if (musicPlayer != null) { musicPlayer.stop(); } } catch (Throwable ignored) {}
+            try { if (musicPlayer != null) { musicPlayer.release(); } } catch (Throwable ignored) {}
+            musicPlayer = null;
         }
 
-        /** Arranca (o retoma) la musica del menu con el volumen dado.
-         *  Si ya suena, solo actualiza el volumen (sin reinicio). */
+        private void startMusic(File f) {
+            releaseMusic();
+            try {
+                musicPlayer = playFile(f, true, musicVolume);
+            } catch (Throwable t) {
+                releaseMusic();
+            }
+        }
+
+        /** Solo desde el hilo de descarga: arranca si sigue pedido
+         *  y la URL no cambio mientras tanto. */
+        private synchronized void maybeStartMusic(String url, File f) {
+            if (!musicWanted || !url.equals(musicUrl)) { return; }
+            startMusic(f);
+        }
+
+        /* ---------- API expuesta a JS (JavascriptInterface) ---------- */
+
+        /** Calienta el cache (JS lo usa para el clic, pequeno). */
         @JavascriptInterface
-        public synchronized void playMusic(float volume) {
+        public synchronized int preload(String url) {
+            String u = url == null ? "" : url;
+            File f = fileFor(u);
+            if (isCached(f)) { return 1; }
+            final String fu = u;
+            final File ff = f;
+            try {
+                io.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (ff != null) { downloadTo(fu, ff); }
+                    }
+                });
+                return 1;
+            } catch (Throwable t) {
+                return 0;
+            }
+        }
+
+        @JavascriptInterface
+        public synchronized int playMusic(String url, float volume) {
             musicVolume = clampVolume(volume);
             musicWanted = true;
+            musicUrl = url == null ? "" : url;
+            File f = fileFor(musicUrl);
+            if (isCached(f)) { startMusic(f); return 1; }
+            final String fu = musicUrl;
+            final File ff = f;
             try {
-                if (musicPlayer == null) {
-                    musicPlayer = buildFromAssets("audio/menu.ogg");
-                    musicPlayer.setLooping(true);
-                    musicPlayer.setVolume(musicVolume, musicVolume);
-                    musicPlayer.prepare();
-                    musicPlayer.start();
-                } else {
-                    musicPlayer.setVolume(musicVolume, musicVolume);
-                    if (!musicPlayer.isPlaying()) {
-                        musicPlayer.seekTo(0);
-                        musicPlayer.start();
+                io.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (ff == null || !downloadTo(fu, ff)) { return; }
+                        maybeStartMusic(fu, ff);
                     }
-                }
-            } catch (Throwable ignored) {
-                /* Sin audio nativo: la web quedara en silencio seguro */
-                try { if (musicPlayer != null) { musicPlayer.release(); } } catch (Throwable ignored2) {}
-                musicPlayer = null;
+                });
+                return 2;   /* descargando: arrancara solo */
+            } catch (Throwable t) {
+                return 0;
             }
         }
 
@@ -384,36 +509,63 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {}
         }
 
-        /** Detiene y libera la musica (al entrar en juego / silencio). */
+        /** Estado para que JS verifique tras una descarga pendiente. */
+        @JavascriptInterface
+        public synchronized int musicStatus() {
+            if (musicPlayer != null) { return 2; }
+            File f = fileFor(musicUrl);
+            if (isCached(f)) { return 1; }
+            return 0;
+        }
+
         @JavascriptInterface
         public synchronized void stopMusic() {
             musicWanted = false;
-            try {
-                if (musicPlayer != null) {
-                    musicPlayer.stop();
-                    musicPlayer.release();
-                }
-            } catch (Throwable ignored) {}
-            musicPlayer = null;
+            releaseMusic();
         }
 
-        /** Clic de UI corto; instancia propia que se libera al terminar
-         *  (MediaPlayer nativo mezcla musica + clic sin duck). */
         @JavascriptInterface
-        public synchronized void playClick(float volume) {
+        public synchronized int playClick(String url, float volume) {
             float v = clampVolume(volume);
+            String u = url == null ? "" : url;
+            File f = fileFor(u);
+            if (isCached(f)) { return playClickFile(f, v) ? 1 : 0; }
+            final String fu = u;
+            final File ff = f;
+            final float fv = v;
             try {
-                MediaPlayer click = buildFromAssets("audio/click.ogg");
-                click.setVolume(v, v);
-                click.prepare();
+                io.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (ff == null || !downloadTo(fu, ff)) { return; }
+                        playClickFileSync(ff, fv);
+                    }
+                });
+                return 2;
+            } catch (Throwable t) {
+                return 0;
+            }
+        }
+
+        /** Instancia propia que se libera al terminar (musica + clic
+         *  suenan a la vez: MediaPlayer nativo mezcla sin duck). */
+        private boolean playClickFile(File f, float v) {
+            try {
+                MediaPlayer click = playFile(f, false, v);
                 click.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                     @Override
                     public void onCompletion(MediaPlayer mp) {
                         try { mp.release(); } catch (Throwable ignored) {}
                     }
                 });
-                click.start();
-            } catch (Throwable ignored) {}
+                return true;
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+
+        private synchronized boolean playClickFileSync(File f, float v) {
+            return playClickFile(f, v);
         }
 
         /* ---- Ciclo de vida (solo Java, no expuestos a JS) ---- */
@@ -436,10 +588,8 @@ public class MainActivity extends Activity {
         }
 
         void destroyAll() {
-            try {
-                if (musicPlayer != null) { musicPlayer.release(); }
-            } catch (Throwable ignored) {}
-            musicPlayer = null;
+            musicWanted = false;
+            releaseMusic();
         }
     }
 }

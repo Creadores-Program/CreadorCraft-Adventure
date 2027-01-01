@@ -1054,6 +1054,13 @@ window.CCAW_CONFIG = {
     authBase: "https://creadorcraft-adventure-auth.onrender.com",
     discordBotUrl: "https://discord.com/users/1180242084049985577",
     officialServerUrl: "",
+    /* Audio del cliente como "API de red": el puente nativo Android
+     * (window.ccaNativeAudio) descarga estas URLs y las cachea; la
+     * version ?v= permite cambiar el sonido actualizando SOLO la web
+     * (sube ?v=2 al reemplazar el .ogg; el APK no se reconstruye).
+     * El camino HTML5 (<audio>/<video>) usa las mismas URLs. */
+    audioMenu: "{{ASSETS}}/audio/menu.ogg?v=1",
+    audioClick: "{{ASSETS}}/audio/click.ogg?v=1",
     version: "1.0.0",
     strings: {{STRINGS_JSON}}
 };
