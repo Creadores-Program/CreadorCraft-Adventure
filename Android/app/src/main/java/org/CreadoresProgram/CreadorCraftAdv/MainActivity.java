@@ -20,10 +20,12 @@ import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import java.io.InputStream;
 import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.util.Locale;
@@ -98,6 +100,32 @@ public class MainActivity extends Activity {
                     return false;
                 }
                 return true;
+            }
+            /* Audio servido desde el APK (assets/audio/*.ogg):
+             *  - El WebView de Android 4.0-4.1 tiene un bug documentado
+             *    por el que los medios HTML5 NO se reproducen sobre
+             *    HTTPS, y la web vive en GitHub Pages; con los bytes
+             *    locales el reproductor nunca toca la red.
+             *  - De paso, el sonido funciona sin conexión.
+             *  - Si algo falla (asset ausente), se devuelve null y el
+             *    WebView lo carga por red como siempre.
+             * Se implementa la sobrecarga (WebView, String): en
+             * API 21+ sigue invocándose si la de WebResourceRequest
+             * no está sobrescrita, y en API 11-20 es la única. */
+            @SuppressWarnings("deprecation")
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+                if (url != null && url.startsWith(URL_BASE) &&
+                        url.indexOf("/audio/") >= 0 && url.endsWith(".ogg")) {
+                    String name = url.substring(url.lastIndexOf('/') + 1);
+                    if (name.equals("menu.ogg") || name.equals("click.ogg")) {
+                        try {
+                            InputStream is = getAssets().open("audio/" + name);
+                            return new WebResourceResponse("audio/ogg", null, is);
+                        } catch (Throwable ignored) { /* respaldo: red */ }
+                    }
+                }
+                return null;
             }
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {

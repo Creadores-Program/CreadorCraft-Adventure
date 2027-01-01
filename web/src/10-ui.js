@@ -1185,10 +1185,26 @@
 
     CCAUI.prototype._isFullscreen = function () {
         var d = window.document;
-        return !!(d.fullscreenElement || d.webkitFullscreenElement ||
-                  d.mozFullScreenElement || d.msFullscreenElement ||
-                  (d.webkitIsFullScreen === true) || (d.mozFullScreen === true) ||
-                  (d.msFullscreenElement));
+        if (d.fullscreenElement || d.webkitFullscreenElement ||
+            d.mozFullScreenElement || d.msFullscreenElement) { return true; }
+        if (d.webkitIsFullScreen === true || d.mozFullScreen === true) { return true; }
+        /* WebViews / WebApps SIN API de pantalla completa (el WebView
+         * de Android 8+ nunca reporta fullscreenElement porque el
+         * WebChromeClient por defecto no implementa onShowCustomView;
+         * en Android 4 lo tapa webkitIsFullScreen): si la ventana de la
+         * app cubre EXACTAMENTE la pantalla fisica, ya estamos a
+         * pantalla completa. El falso positivo en escritorio (ventana
+         * maximizada sin barra de tareas) es aceptable: solo oculta el
+         * boton redundante, y F11 sigue funcionando. */
+        try {
+            if (window.screen && typeof window.screen.width === 'number' &&
+                typeof window.outerWidth === 'number' && window.outerWidth > 0 &&
+                window.outerWidth === window.screen.width &&
+                window.outerHeight === window.screen.height) {
+                return true;
+            }
+        } catch (e) { /* screen restringido: seguir sin el boton */ }
+        return false;
     };
 
     CCAUI.prototype._requestFullscreen = function () {

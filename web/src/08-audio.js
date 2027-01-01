@@ -4,9 +4,19 @@
  *    (inicio, configuración, cuenta, servidores, pausa, chat y UIs abiertas
  *    por el servidor). NUNCA en acciones de juego como mover al personaje.
  *  - Música del menú (assets/audio/menu.ogg): instrumental medieval épica
- *    con fade-in de bajo a alto.
- *  - Los .ogg aún no existen en el repositorio: el respaldo es SILENCIOSO
- *    y seguro (nunca rompe la UI).
+ *    con fade-in de bajo a alto. Ambos .ogg son Vorbis (decodificable
+ *    desde Android 2.3, a diferencia de Opus que llega en Android 5).
+ *  - Compatibilidad con WebViews antiguos (Android 4):
+ *      * El <audio> se crea con la URL REAL en el constructor: con
+ *        `new Audio('')` el src vacio se resuelve contra la pagina y
+ *        el WebKit antiguo dispara 'error' al instante, marcando el
+ *        elemento como muerto (silencio total, tambien el clic).
+ *      * Se anade OCULTO al DOM (.ccaw-audio): el WebView de Android 4
+ *        no reproduce medios que no estan en el documento.
+ *      * Se llama load() tras fijar el src (preload no basta alli).
+ *      * 'ended' reinicia la musica (el .loop no siempre se respeta)
+ *        y rearma el clic con load() (un <audio> terminado no siempre
+ *        acepta currentTime=0 + play en WebKit antiguo).
  *  - Autoplay: sin trucos. Si el navegador lo bloquea (fuera de PWA/WebApp),
  *    el audio arranca en el primer botón que pulse el usuario.
  */
@@ -31,7 +41,11 @@
         var a;
         try {
             if (typeof window.Audio === 'function') {
-                a = new window.Audio('');
+                /* CON la URL real: `new Audio('')` deja un src vacio que
+                 * el WebKit antiguo (Android 4) resuelve contra la pagina
+                 * y falla al instante con 'error' -> elemento muerto y
+                 * silencio total para el resto de la sesion. */
+                a = new window.Audio(src);
             } else {
                 a = window.document.createElement('audio');
             }
@@ -39,10 +53,38 @@
             a.src = src;
             a.loop = !!loop;
             a.preload = 'auto';
+            /* El WebView de Android 4 NO reproduce <audio> que no este
+             * en el documento: se anade oculto al DOM (clase .ccaw-audio,
+             * fuera de pantalla; nunca display:none porque algunos WebKit
+             * antiguos pausan medios ocultos de esa forma). */
+            a.className = 'ccaw-audio';
+            var body = window.document.body;
+            if (body && typeof body.appendChild === 'function') {
+                try { body.appendChild(a); } catch (e2) { }
+            }
+            /* preload='auto' se ignora en WebKit antiguo: load() fuerza
+             * la descarga/buffer para que el primer play() suene. */
+            try { if (typeof a.load === 'function') { a.load(); } } catch (e3) { }
         } catch (e) {
             return null;
         }
         return a;
+    };
+
+    /** Reinicio manual en 'ended' para navegadores sin soporte real de
+     *  loop (el WebKit de Android 4 ignora a.loop): si 'ended' llega es
+     *  que el loop no actuo, asi que la musica se rearma sola. */
+    CCAAudio.prototype._loopFallback = function (a) {
+        var self = this;
+        if (!a) { return; }
+        on(a, 'ended', function () {
+            if (!self._musicWanted || self.menuFading || a._ccaw_dead) { return; }
+            try { a.currentTime = 0; } catch (e) { }
+            try {
+                var p = a.play();
+                if (p && typeof p['catch'] === 'function') { p['catch'](function () { }); }
+            } catch (e) { /* silencio seguro */ }
+        });
     };
 
     /** Silencia cualquier error de reproducción (resguardo .ogg ausente). */
@@ -105,11 +147,19 @@
             var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
             this._clickAudio = this._makeAudio(base + '/audio/click.ogg', false);
             this._silence(this._clickAudio);
+            var ca = this._clickAudio;
+            on(ca, 'ended', function () { ca._ccawEnded = true; });
         }
         var a = this._clickAudio;
         if (!a || a._ccaw_dead) { return; }
         if (this._muted()) { return; }
         try { a.volume = this._vol('clickVol'); } catch (e) { }
+        if (a._ccawEnded) {
+            /* WebKit antiguo: un <audio> ya terminado no siempre acepta
+             * currentTime=0 + play; load() lo rearma (desde cache). */
+            a._ccawEnded = false;
+            try { if (typeof a.load === 'function') { a.load(); } } catch (e) { }
+        }
         try { a.currentTime = 0; } catch (e) { }
         try {
             var p = a.play();
@@ -163,6 +213,7 @@
             var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
             this.menuAudio = this._makeAudio(base + '/audio/menu.ogg', true);
             this._silence(this.menuAudio);
+            this._loopFallback(this.menuAudio);
         }
         var a = this.menuAudio;
         if (!a || a._ccaw_dead) { return; }
