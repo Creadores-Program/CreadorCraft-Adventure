@@ -31,9 +31,16 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import org.conscrypt.Conscrypt;
+
 import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
+import java.util.HashSet;
 import java.util.Locale;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocketFactory;
 
 public class MainActivity extends Activity {
     private WebView webView;
@@ -346,11 +353,72 @@ public class MainActivity extends Activity {
         private boolean pausedByActivity = false;
         private float musicVolume = 0.65f;
         private String musicUrl = "";
+        /* Fabrica SSL de Conscrypt (fijada EXPLICITAMENTE en cada
+         * conexion: ver sslFactory) y descargas en curso, para no
+         * re-encolar el mismo archivo (menu.ogg ~3.5 MB). */
+        private SSLSocketFactory tlsFactory;
+        private final HashSet<String> inflight = new HashSet<String>();
 
         private float clampVolume(float v) {
             if (!(v > 0f)) { return 0f; }   /* cubre NaN y negativos */
             if (v > 1f) { return 1f; }
             return v;
+        }
+
+        /* ---------- TLS de Conscrypt para las descargas ----------
+         * La pila HTTP por defecto de Android < 5 NO puede hablar con
+         * GitHub Pages: sin TLS 1.2 habilitado (recien por defecto en
+         * Android 5) y sin SNI (ausente hasta ~4.2). El WebView carga
+         * la pagina porque usa su propia pila, pero la descarga nativa
+         * moriria en el handshake. Conscrypt (AAR incluido, API 9+)
+         * aporta TLS 1.2/1.3 + SNI. La instalacion global del proveedor
+         * (CreadorCraftAdvApp) NO siempre es respetada por el
+         * HttpsURLConnection de esos Androides, asi que la fabrica se
+         * fija EXPLICITAMENTE en cada conexion. Respaldo: fabrica por
+         * defecto (Android 5+ no necesita ninguna de las dos cosas). */
+        private SSLSocketFactory sslFactory() {
+            if (tlsFactory != null) { return tlsFactory; }
+            try {
+                SSLContext ctx = SSLContext.getInstance("TLS", Conscrypt.newProvider());
+                ctx.init(null, null, null);   /* trust: CAs del sistema */
+                tlsFactory = ctx.getSocketFactory();
+            } catch (Throwable t) {
+                try { tlsFactory = HttpsURLConnection.getDefaultSSLSocketFactory(); }
+                catch (Throwable t2) { tlsFactory = null; }
+            }
+            return tlsFactory;
+        }
+
+        /* ---------- Descargas sin duplicar ---------- */
+
+        private synchronized boolean markInflight(String url) { return inflight.add(url); }
+        private synchronized void unmarkInflight(String url) { inflight.remove(url); }
+        private synchronized boolean isInflight(String url) { return inflight.contains(url); }
+
+        /** Encola (una sola vez por URL) la descarga y decide al terminar
+         *  segun el modo: PRELOAD nada, MUSIC autoarranca, CLICK suena. */
+        private void downloadAsync(final String url, final File f, final int mode, final float vol) {
+            if (f == null) { return; }
+            io.execute(new Runnable() {
+                @Override
+                public void run() {
+                    if (isCached(f)) { afterDownload(url, f, mode, vol); return; }
+                    if (!markInflight(url)) { return; }   /* otra tarea ya la descarga */
+                    try { downloadTo(url, f); } finally { unmarkInflight(url); }
+                    afterDownload(url, f, mode, vol);
+                }
+            });
+        }
+
+        private void afterDownload(String url, File f, int mode, float vol) {
+            if (!isCached(f)) { return; }
+            if (mode == 1) { maybeStartMusic(url, f); }
+            else if (mode == 2) { playClickFileSync(f, vol); }
+            else if (url.equals(musicUrl)) {
+                /* Era un PRELOAD de la musica y startMenuMusic llego
+                 * mientras descargaba: arrancar si sigue pedida. */
+                maybeStartMusic(url, f);
+            }
         }
 
         /* ---------- Cache: archivo por URL (version incluida) ---------- */
@@ -392,6 +460,10 @@ public class MainActivity extends Activity {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(url).openConnection();
+                if (conn instanceof HttpsURLConnection) {
+                    SSLSocketFactory f = sslFactory();
+                    if (f != null) { ((HttpsURLConnection) conn).setSSLSocketFactory(f); }
+                }
                 conn.setInstanceFollowRedirects(true);
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
@@ -457,21 +529,15 @@ public class MainActivity extends Activity {
 
         /* ---------- API expuesta a JS (JavascriptInterface) ---------- */
 
-        /** Calienta el cache (JS lo usa para el clic, pequeno). */
+        /** Calienta el cache (JS lo usa para el clic pequeno y para
+         *  arrancar la musica durante el splash). */
         @JavascriptInterface
         public synchronized int preload(String url) {
             String u = url == null ? "" : url;
             File f = fileFor(u);
             if (isCached(f)) { return 1; }
-            final String fu = u;
-            final File ff = f;
             try {
-                io.execute(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (ff != null) { downloadTo(fu, ff); }
-                    }
-                });
+                downloadAsync(u, f, 0, 0f);
                 return 1;
             } catch (Throwable t) {
                 return 0;
@@ -485,16 +551,8 @@ public class MainActivity extends Activity {
             musicUrl = url == null ? "" : url;
             File f = fileFor(musicUrl);
             if (isCached(f)) { startMusic(f); return 1; }
-            final String fu = musicUrl;
-            final File ff = f;
             try {
-                io.execute(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (ff == null || !downloadTo(fu, ff)) { return; }
-                        maybeStartMusic(fu, ff);
-                    }
-                });
+                downloadAsync(musicUrl, f, 1, 0f);
                 return 2;   /* descargando: arrancara solo */
             } catch (Throwable t) {
                 return 0;
@@ -509,12 +567,14 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {}
         }
 
-        /** Estado para que JS verifique tras una descarga pendiente. */
+        /** Estado para que JS verifique una descarga pendiente:
+         *  2 = sonando | 1 = cacheada | 3 = descargando | 0 = nada. */
         @JavascriptInterface
         public synchronized int musicStatus() {
             if (musicPlayer != null) { return 2; }
             File f = fileFor(musicUrl);
             if (isCached(f)) { return 1; }
+            if (isInflight(musicUrl)) { return 3; }
             return 0;
         }
 
@@ -530,17 +590,8 @@ public class MainActivity extends Activity {
             String u = url == null ? "" : url;
             File f = fileFor(u);
             if (isCached(f)) { return playClickFile(f, v) ? 1 : 0; }
-            final String fu = u;
-            final File ff = f;
-            final float fv = v;
             try {
-                io.execute(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (ff == null || !downloadTo(fu, ff)) { return; }
-                        playClickFileSync(ff, fv);
-                    }
-                });
+                downloadAsync(u, f, 2, v);
                 return 2;
             } catch (Throwable t) {
                 return 0;
