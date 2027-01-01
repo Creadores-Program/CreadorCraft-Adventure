@@ -85,7 +85,7 @@ public class MainActivity extends Application {
         });
 
         webView.setStyle("-fx-background-color: #16110B;");
-        webView.load(URL_BASE + "/" + code);
+        engine.load(URL_BASE + "/" + code);
 
         Scene scene = new Scene(webView, 1280, 720, Color.rgb(0x16, 0x11, 0x0B));
         stage.setScene(scene);
@@ -111,9 +111,14 @@ public class MainActivity extends Application {
         });
         stage.setMinWidth(800);
         stage.setMinHeight(480);
-        stage.getIcons().add(
-            new Image(getClass().getResourceAsStream("/icon.png"))
-        );
+        try {
+            java.io.InputStream icon = getClass().getResourceAsStream("/icon.png");
+            if (icon != null) {
+                stage.getIcons().add(new Image(icon));
+            }
+        } catch (Throwable ignored) {
+            /* Sin icono empaquetado: la ventana arranca igual. */
+        }
         stage.show();
     }
 

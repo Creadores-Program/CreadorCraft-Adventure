@@ -12,10 +12,22 @@
         <maven.compiler.source>8</maven.compiler.source>
         <maven.compiler.target>8</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <mainClass>org.CreadoresProgram.CreadorCraftAdv.MainActivity</mainClass>
+        <!-- El lanzador no referencia JavaFX en tiempo de compilacion:
+             detecta/descarga JavaFX 8 y relanza MainActivity. -->
+        <mainClass>org.CreadoresProgram.CreadorCraftAdv.DesktopLauncher</mainClass>
     </properties>
 
     <build>
+        <finalName>CreadorCraft-Adventure-desktop</finalName>
+        <resources>
+            <!-- Icono de ventana empaquetado desde la web (resource /icon.png). -->
+            <resource>
+                <directory>${project.basedir}/../web/assets</directory>
+                <includes>
+                    <include>icon.png</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -25,6 +37,42 @@
                     <release>${maven.compiler.source}</release>
                 </configuration>
             </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.2</version>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>${mainClass}</mainClass>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- Solo para compilar MainActivity (usa JavaFX). El perfil se activa
+             si existe java/libs/jfxrt.jar; el job de CI lo copia del JDK
+             Zulu FX 8. En un JDK 8 con JavaFX (jfxrt.jar en ext) tambien
+             se puede compilar sin este perfil. -->
+        <profile>
+            <id>javafx8-local</id>
+            <activation>
+                <file>
+                    <exists>${basedir}/libs/jfxrt.jar</exists>
+                </file>
+            </activation>
+            <dependencies>
+                <dependency>
+                    <groupId>com.oracle</groupId>
+                    <artifactId>javafx</artifactId>
+                    <version>8</version>
+                    <scope>system</scope>
+                    <systemPath>${basedir}/libs/jfxrt.jar</systemPath>
+                </dependency>
+            </dependencies>
+        </profile>
+    </profiles>
 </project>

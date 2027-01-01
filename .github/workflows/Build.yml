@@ -21,6 +21,7 @@ on:
       - 'Android/**'
       - 'RetroDualJS/**'
       - 'web/**'
+      - 'java/**'
       - '.github/workflows/Build.yml'
   pull_request:
     branches: [ main ]
@@ -28,6 +29,7 @@ on:
       - 'Android/**'
       - 'RetroDualJS/**'
       - 'web/**'
+      - 'java/**'
       - '.github/workflows/Build.yml'
   release:
     types: [published]
@@ -170,6 +172,60 @@ jobs:
           # Repositorio con objetos SHA-256: el git interno de la action
           # debe iniciarse en el mismo formato que el remoto.
           GIT_DEFAULT_HASH: sha256
+
+  buildjar:
+    name: Build Desktop JAR (Java 8)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 8
+        uses: actions/setup-java@v5
+        with:
+          java-version: 8
+          distribution: 'temurin'
+
+      # Temurin 8 no incluye JavaFX. MainActivity importa javafx.* en
+      # compilacion: se toma jfxrt.jar de un JDK Zulu FX 8 solo para
+      # compilar (el JAR final NO empaqueta JavaFX; DesktopLauncher lo
+      # detecta y lo descarga en tiempo de ejecucion).
+      - name: Download JavaFX 8 for compilation
+        run: |
+          mkdir -p java/libs
+          curl -fsSL -o /tmp/zulu-fx.tar.gz "https://cdn.azul.com/zulu/bin/zulu8.98.0.201-ca-fx-jdk8.0.514-linux_x64.tar.gz"
+          tar -xzf /tmp/zulu-fx.tar.gz -C /tmp
+          JFXRT=$(find /tmp -name jfxrt.jar | head -n 1)
+          test -n "$JFXRT"
+          cp "$JFXRT" java/libs/jfxrt.jar
+          rm -f /tmp/zulu-fx.tar.gz
+
+      - name: Build desktop JAR
+        working-directory: java
+        run: mvn -B -q package
+
+      - name: Verify desktop JAR
+        run: |
+          test -f java/target/CreadorCraft-Adventure-desktop.jar
+          unzip -p java/target/CreadorCraft-Adventure-desktop.jar META-INF/MANIFEST.MF | grep -q "Main-Class: org.CreadoresProgram.CreadorCraftAdv.DesktopLauncher"
+          echo "JAR de escritorio verificado"
+
+      - name: Upload Desktop JAR artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CreadorCraftAdventure-Desktop
+          path: java/target/CreadorCraft-Adventure-desktop.jar
+          if-no-files-found: error
+          retention-days: 90
+
+      # Adjunta el JAR de escritorio a la release de GitHub, junto al
+      # APK del job buildapk (que no se toca).
+      - name: Attach Desktop JAR to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: java/target/CreadorCraft-Adventure-desktop.jar
 
   buildapk:
     name: Build APK (Android)
