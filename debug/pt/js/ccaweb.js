@@ -1609,14 +1609,20 @@
  *
  *  - Rutas de reproducción, POR PRIORIDAD (la primera disponible gana):
  *      1) PUENTE NATIVO window.ccaNativeAudio (MainActivity del cliente
- *         Android: MediaPlayer por JavascriptInterface): la única ruta
- *         fiable en el WebView de Android < 5, donde TODO medio HTML5
- *         está roto (<audio> y <video>). Los .ogg suenan desde el APK
- *         (el streaming remoto también falla en < 4.3: sin SNI para
- *         GitHub Pages). Funciona en cualquier versión de Android.
+ *         Android: MediaPlayer por JavascriptInterface) con el AUDIO
+ *         COMO API DE RED: JS pasa la URL absoluta del .ogg (versionada
+ *         con ?v= desde CCAW_CONFIG.audioMenu/audioClick), el puente la
+ *         descarga con HttpURLConnection, la cachea en la app y la
+ *         reproduce. El sonido vive en la WEB: cambiarlo = subir la web
+ *         con ?v=2, sin reconstruir el APK. Códigos: 1 sonando,
+ *         2 descargando (autoarranca; verificado a los 30 s con
+ *         musicStatus y respaldo HTML si falla), 0 fallo -> HTML.
+ *         Única ruta fiable en el WebView de Android < 5 (medios HTML5
+ *         rotos por completo allí).
  *      2) Modo LEGACY <video> oculto (Android < 5 sin puente, p. ej.
  *         APKs viejos): ver más abajo.
- *      3) <audio> HTML5 normal (navegadores, PWA, Android 5+).
+ *      3) <audio> HTML5 normal (navegadores, PWA, Android 5+), con las
+ *         mismas URLs versionadas del config.
  *
  *  - CAUSA RAÍS del audio roto en Android 4: el WebView de Android < 5
  *    (WebKit hasta 4.3; Chromium 30 aún problemático en 4.4) tiene el
@@ -1667,6 +1673,8 @@
         this._legacyCache = undefined; /* ¿WebView Android < 5? (memoizado) */
         this._resumeAfterClick = false; /* legacy: el clic pausó la música */
         this._bridgeCache = null;       /* puente nativo ccaNativeAudio (app) */
+        this._bridgeDead = false;       /* el puente falló: usar HTML */
+        this._nativeMusic = false;      /* la música suena por el puente */
     }
 
     CCAAudio.prototype._makeAudio = function (src, loop) {
@@ -1764,6 +1772,45 @@
         return legacy;
     };
 
+    /** URL del audio, versionada por el build (CCAW_CONFIG.audioMenu /
+     *  audioClick con ?v=N): cambiar el sonido = subir la web con ?v=2;
+     *  el APK no se reconstruye. */
+    CCAAudio.prototype._audioUrl = function (which) {
+        var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
+        var u = CCAW.config && CCAW.config[which === 'click' ? 'audioClick' : 'audioMenu'];
+        return u || (base + '/audio/' +
+            (which === 'click' ? 'click' : 'menu') + '.ogg?v=1');
+    };
+
+    /** URL ABSOLUTA para el puente nativo (Java descarga por HTTP).
+     *  Truco del <a> (resuelve como el navegador) con respaldo manual
+     *  que resuelve segmentos '../' en ES3 puro. */
+    CCAAudio.prototype._absUrl = function (u) {
+        if (!u) { return u; }
+        if (u.indexOf('://') > 0) { return u; }   /* ya absoluta */
+        try {
+            var a = window.document.createElement('a');
+            a.href = u;
+            if (a.href && a.href.indexOf('http') === 0) { return a.href; }
+        } catch (e) { }
+        try {
+            var loc = window.location;
+            if (!loc || !loc.href) { return u; }
+            var m = loc.href.match(/^(https?:\/\/[^\/]+)([^?#]*)/);
+            if (!m) { return u; }
+            var combined = u.charAt(0) === '/' ? u : m[2] + u;
+            var segs = combined.split('/');
+            var out = [], i;
+            for (i = 0; i < segs.length; i++) {
+                if (segs[i] === '.') { continue; }
+                if (segs[i] === '..') { if (out.length > 1) { out.pop(); } continue; }
+                if (segs[i] === '' && i > 0) { continue; }
+                out.push(segs[i]);
+            }
+            return m[1] + out.join('/');
+        } catch (e2) { return u; }
+    };
+
     /* Puente de audio NATIVO de la app Android (window.ccaNativeAudio,
      * MediaPlayer por JavascriptInterface): la UNICA ruta de audio
      * fiable en el WebView de Android < 5, donde el pipeline de medios
@@ -1772,6 +1819,7 @@
      * de cargar la página). En navegadores/PWA no existe y todo sigue
      * por <audio>/<video>. */
     CCAAudio.prototype._bridge = function () {
+        if (this._bridgeDead) { return null; }
         if (this._bridgeCache) { return this._bridgeCache; }
         var b = null;
         try {
@@ -1782,7 +1830,12 @@
                 b = o;
             }
         } catch (e) { b = null; }
-        if (b) { this._bridgeCache = b; }
+        if (b) {
+            this._bridgeCache = b;
+            /* Precarga del clic (pequeño) para que suene ya desde el
+             * primer toque aunque la música siga descargándose. */
+            try { b.preload(this._absUrl(this._audioUrl('click'))); } catch (e2) { }
+        }
         return b;
     };
 
@@ -1795,7 +1848,7 @@
     /** Aplica el volumen de la música ya reproducida (cambio en vivo). */
     CCAAudio.prototype.applyVolumes = function () {
         var bridge = this._bridge();
-        if (bridge) {
+        if (this._nativeMusic && bridge) {
             if (this._musicWanted && !this._muted()) {
                 try { bridge.setMusicVolume(this._vol('musicVol')); } catch (e) { }
             }
@@ -1834,12 +1887,17 @@
         if (bridge) {
             /* MediaPlayer nativo: mezcla música + clic sin duck. */
             if (self._muted()) { return; }
-            try { bridge.playClick(self._vol('clickVol')); } catch (e) { }
-            return;
+            var r = 0;
+            try {
+                r = bridge.playClick(self._absUrl(self._audioUrl('click')),
+                                     self._vol('clickVol'));
+            } catch (e) { r = 0; }
+            if (r === 1 || r === 2) { return; }   /* sonó o descargará */
+            self._bridgeDead = true;              /* puente inútil: HTML */
         }
         if (!this._clickAudio) {
             var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
-            this._clickAudio = this._makeAudio(base + '/audio/click.ogg', false);
+            this._clickAudio = this._makeAudio(this._audioUrl('click'), false);
             this._silence(this._clickAudio);
             var ca = this._clickAudio;
             on(ca, 'ended', function () {
@@ -1947,13 +2005,27 @@
             /* Nativo: sin autoplay bloqueado, sin fades (el volumen se
              * fija al arrancar; los cambios pasan por setMusicVolume). */
             this.menuFading = false;
-            try { bridge.playMusic(this._vol('musicVol')); } catch (e) { }
-            return;
+            var r = 0;
+            try {
+                r = bridge.playMusic(this._absUrl(this._audioUrl('menu')),
+                                     this._vol('musicVol'));
+            } catch (e) { r = 0; }
+            if (r === 1 || r === 2) {
+                this._nativeMusic = true;
+                if (r === 2) {
+                    /* Descargando (~3.5 MB): verificar a los 30 s; si el
+                     * archivo no llegó (red caída), caer al camino HTML. */
+                    var self2 = this;
+                    window.setTimeout(function () { self2._checkNativeMusic(); }, 30000);
+                }
+                return;
+            }
+            self._bridgeDead = true;   /* 0 = fallo inmediato: HTML */
         }
         if (this.menuFading) { return; }
         if (!this.menuAudio) {
             var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
-            this.menuAudio = this._makeAudio(base + '/audio/menu.ogg', true);
+            this.menuAudio = this._makeAudio(this._audioUrl('menu'), true);
             this._silence(this.menuAudio);
             this._loopFallback(this.menuAudio);
         }
@@ -1978,6 +2050,31 @@
                 }, 250);
             }
         } catch (e) { /* silencio seguro */ }
+    };
+
+    /** Verificación diferida del puente nativo: si a los 30 s la música
+     *  no está sonando ni descargada (descarga fallida), el puente queda
+     *  muerto y la música retoma por el camino HTML (sin romper nada). */
+    CCAAudio.prototype._checkNativeMusic = function () {
+        if (this._bridgeDead || !this._nativeMusic) { return; }
+        var bridge = this._bridge();
+        if (!bridge) { return; }
+        var st = 0;
+        try { st = bridge.musicStatus(); } catch (e) { st = 0; }
+        if (st >= 1) { return; }   /* activo o cacheado: todo bien */
+        /* Cancelar la intención nativa ANTES de caer al HTML: la
+         * descarga de Java puede terminar mas tarde y, si siguiera
+         * pedida (musicWanted), MediaPlayer arrancaria solo y se
+         * oiría DOBLE (HTML + nativo). stopMusic() pone
+         * musicWanted=false y su autoarranco se anula. */
+        try { bridge.stopMusic(); } catch (e) { }
+        this._bridgeDead = true;
+        this._bridgeCache = null;
+        this._nativeMusic = false;
+        if (this._musicWanted) {
+            this.menuAudio = null;   /* arranque limpio por HTML */
+            this.startMenuMusic();
+        }
     };
 
     /** Fade-in de bajo a alto (~5s, pasos de 120ms). */
@@ -2017,11 +2114,12 @@
             window.clearInterval(this._fadeTimer);
             this._fadeTimer = null;
         }
-        var bridge = this._bridge();
-        if (bridge) {
+        if (this._nativeMusic) {
+            this._nativeMusic = false;
             this._resumeAfterClick = false;
             this.menuFading = false;
-            try { bridge.stopMusic(); } catch (e) { }
+            var bridge = this._bridge();
+            if (bridge) { try { bridge.stopMusic(); } catch (e) { } }
             return;
         }
         if (!a || this.menuFading) { return; }
