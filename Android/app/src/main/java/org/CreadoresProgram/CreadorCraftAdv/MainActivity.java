@@ -3,6 +3,7 @@ package org.CreadoresProgram.CreadorCraftAdv;
 import android.app.Activity;
 import android.content.ComponentCallbacks2;
 import android.content.Context;
+import android.media.AudioManager;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
@@ -35,6 +36,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState){
         super.onCreate(savedInstanceState);
         applyFullscreen();
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
         setContentView(R.layout.layout_main);
         this.webView = (WebView) findViewById(R.id.webview);
         WebSettings webSettings = webView.getSettings();
@@ -61,7 +63,7 @@ public class MainActivity extends Activity {
             webSettings.setDisplayZoomControls(false);
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
-            webSettings.setMediaPlaybackRequiresUserGesture(true);
+            webSettings.setMediaPlaybackRequiresUserGesture(false);
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
