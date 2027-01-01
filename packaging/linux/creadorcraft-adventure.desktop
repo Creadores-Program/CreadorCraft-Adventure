@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CreadorCraft Adventure
+GenericName=Sandbox RPG
+Comment=Open-source indie medieval sandbox RPG
+Exec=creadorcraft
+Icon=creadorcraft-adventure
+Terminal=false
+Categories=Game;Network;
+StartupNotify=true

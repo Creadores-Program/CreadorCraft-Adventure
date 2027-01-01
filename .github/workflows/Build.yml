@@ -12,6 +12,11 @@
 #                  (o simulado con workflow_dispatch), sube el APK como
 #                  artefacto, lo adjunta a la release de GitHub y avisa
 #                  al repo de F-Droid (Creadores-Program/CreaProFDR).
+# Jobs package-*: empaquetan el JAR de escritorio (job buildjar) en formatos
+#                  nativos sin incluir JVM (cada archivo <= 30 MB): EXE
+#                  (Windows 7 SP1+), .app (macOS), deb/rpm (universal), AppImage,
+#                  snap (classic) y flatpak. Suben artefactos a Actions y los
+#                  adjuntan como assets de la release de GitHub.
 name: Build
 
 on:
@@ -22,6 +27,7 @@ on:
       - 'RetroDualJS/**'
       - 'web/**'
       - 'java/**'
+      - 'packaging/**'
       - '.github/workflows/Build.yml'
   pull_request:
     branches: [ main ]
@@ -30,6 +36,7 @@ on:
       - 'RetroDualJS/**'
       - 'web/**'
       - 'java/**'
+      - 'packaging/**'
       - '.github/workflows/Build.yml'
   release:
     types: [published]
@@ -226,6 +233,318 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: java/target/CreadorCraft-Adventure-desktop.jar
+
+  # ================= Empaquetado de escritorio (multi-formato) =================
+  # Todos los paquetes son "delgados" (sin JVM) para respetar el limite de
+  # 30 MB: incluyen el JAR de buildjar y un lanzador que usa Java 8+ del
+  # sistema o descarga Zulu FX 8 JRE (con JavaFX) en el primer arranque.
+
+  package-windows:
+    name: Package Windows EXE (Win7+, 32/64 bits)
+    runs-on: windows-latest
+    needs: buildjar
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download desktop JAR
+        uses: actions/download-artifact@v8
+        with:
+          name: CreadorCraftAdventure-Desktop
+          path: dist/jar
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build EXE installer
+        shell: pwsh
+        run: ./packaging/windows/build-exe.ps1 -JarPath "dist/jar/CreadorCraft-Adventure-desktop.jar" -OutDir "dist/windows"
+
+      - name: Verify EXE (<= 30 MB)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist/windows -Filter '*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'No se genero el instalador EXE' }
+          if ($exe.Length -gt 30MB) { throw "El EXE supera 30 MB: $($exe.Length) bytes" }
+          Write-Host "EXE OK: $($exe.Name) ($([math]::Round($exe.Length / 1MB, 2)) MB)"
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CreadorCraftAdventure-Windows-EXE
+          path: dist/windows/*.exe
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach EXE to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/windows/*.exe
+
+  package-macos:
+    name: Package macOS APP (10.6+, universal)
+    runs-on: macos-latest
+    needs: buildjar
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download desktop JAR
+        uses: actions/download-artifact@v8
+        with:
+          name: CreadorCraftAdventure-Desktop
+          path: dist/jar
+
+      - name: Build .app bundle
+        run: bash packaging/macos/build-app.sh dist/jar/CreadorCraft-Adventure-desktop.jar dist/macos
+
+      - name: Verify app bundle and size (<= 30 MB)
+        run: |
+          test -d "dist/macos/CreadorCraft-Adventure.app"
+          test -x "dist/macos/CreadorCraft-Adventure.app/Contents/MacOS/CreadorCraft-Adventure"
+          test -f "dist/macos/CreadorCraft-Adventure.app/Contents/Java/CreadorCraft-Adventure-desktop.jar"
+          ZIP=$(ls dist/macos/*.app.zip | head -n 1)
+          SIZE=$(stat -f%z "$ZIP")
+          echo "ZIP: $ZIP ($SIZE bytes)"
+          test "$SIZE" -le 31457280
+
+      - name: Upload macOS APP artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CreadorCraftAdventure-macOS-APP
+          path: dist/macos/*.app.zip
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach macOS APP to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/macos/*.app.zip
+
+  package-linux-deb-rpm:
+    name: Package Linux DEB + RPM (universal)
+    runs-on: ubuntu-latest
+    needs: buildjar
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download desktop JAR
+        uses: actions/download-artifact@v8
+        with:
+          name: CreadorCraftAdventure-Desktop
+          path: dist/jar
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm imagemagick
+
+      - name: Build DEB and RPM
+        run: bash packaging/linux/build-deb-rpm.sh dist/jar/CreadorCraft-Adventure-desktop.jar dist/linux
+
+      - name: Verify packages (<= 30 MB)
+        run: |
+          ls -lh dist/linux
+          dpkg-deb --info dist/linux/*.deb
+          dpkg-deb --contents dist/linux/*.deb
+          ls dist/linux/*.rpm
+          for f in dist/linux/*.deb dist/linux/*.rpm; do
+            size=$(stat -c%s "$f")
+            echo "$f: $size bytes"
+            test "$size" -le 31457280
+          done
+
+      - name: Upload DEB/RPM artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CreadorCraftAdventure-Linux-DEB-RPM
+          path: dist/linux/*
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach DEB/RPM to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/linux/*.deb
+            dist/linux/*.rpm
+
+  package-linux-appimage:
+    name: Package Linux AppImage (x86_64)
+    runs-on: ubuntu-latest
+    needs: buildjar
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download desktop JAR
+        uses: actions/download-artifact@v8
+        with:
+          name: CreadorCraftAdventure-Desktop
+          path: dist/jar
+
+      - name: Install AppImage tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl file imagemagick squashfs-tools
+
+      - name: Build AppImage
+        run: bash packaging/linux/build-appimage.sh dist/jar/CreadorCraft-Adventure-desktop.jar dist/appimage
+
+      - name: Verify AppImage (<= 30 MB)
+        run: |
+          ls -lh dist/appimage
+          for f in dist/appimage/*.AppImage; do
+            file "$f"
+            size=$(stat -c%s "$f")
+            echo "$f: $size bytes"
+            test "$size" -le 31457280
+          done
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CreadorCraftAdventure-Linux-AppImage
+          path: dist/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach AppImage to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/appimage/*.AppImage
+
+  package-linux-snap:
+    name: Package Linux Snap (classic, amd64)
+    runs-on: ubuntu-latest
+    needs: buildjar
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download desktop JAR
+        uses: actions/download-artifact@v8
+        with:
+          name: CreadorCraftAdventure-Desktop
+          path: dist/jar
+
+      - name: Install imagemagick
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends imagemagick
+
+      # Prepara el arbol de construccion del snap (el JAR y el lanzador se
+      # copian dentro de packaging/snap; snap/gui lleva .desktop e icono).
+      - name: Stage snap sources
+        run: |
+          cp dist/jar/CreadorCraft-Adventure-desktop.jar packaging/snap/CreadorCraft-Adventure-desktop.jar
+          cp packaging/linux/launcher.sh packaging/snap/launcher.sh
+          mkdir -p packaging/snap/snap/gui
+          sed 's/^Exec=.*/Exec=creadorcraft-adventure/; s|^Icon=.*|Icon=${SNAP}/meta/gui/creadorcraft-adventure.png|' \
+            packaging/linux/creadorcraft-adventure.desktop \
+            > packaging/snap/snap/gui/creadorcraft-adventure.desktop
+          convert web/assets/icon.png -resize 256x256 packaging/snap/snap/gui/creadorcraft-adventure.png
+
+      - name: Build snap
+        id: snapcraft
+        uses: snapcore/action-build@v1
+        with:
+          path: packaging/snap
+
+      - name: Verify snap (<= 30 MB)
+        run: |
+          SNAP="${{ steps.snapcraft.outputs.snap }}"
+          test -f "$SNAP"
+          size=$(stat -c%s "$SNAP")
+          echo "$SNAP: $size bytes"
+          test "$size" -le 31457280
+
+      - name: Upload snap artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CreadorCraftAdventure-Linux-SNAP
+          path: ${{ steps.snapcraft.outputs.snap }}
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach snap to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: ${{ steps.snapcraft.outputs.snap }}
+
+  package-linux-flatpak:
+    name: Package Linux Flatpak (x86_64)
+    runs-on: ubuntu-latest
+    needs: buildjar
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download desktop JAR
+        uses: actions/download-artifact@v8
+        with:
+          name: CreadorCraftAdventure-Desktop
+          path: dist/jar
+
+      - name: Install Flatpak tooling and runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder imagemagick
+          flatpak remote-add --if-not-exists --user flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+
+      - name: Build Flatpak bundle
+        run: |
+          STAGE="$PWD/dist/flatpak-stage"
+          rm -rf "$STAGE" && mkdir -p "$STAGE"
+          cp packaging/flatpak/org.creadoresprogram.CreadorCraftAdventure.yml "$STAGE/manifest.yml"
+          cp dist/jar/CreadorCraft-Adventure-desktop.jar "$STAGE/CreadorCraft-Adventure-desktop.jar"
+          cp packaging/linux/launcher.sh "$STAGE/launcher.sh"
+          sed 's/^Exec=.*/Exec=creadorcraft-adventure/' packaging/linux/creadorcraft-adventure.desktop \
+            > "$STAGE/creadorcraft-adventure.desktop"
+          convert web/assets/icon.png -resize 256x256 "$STAGE/icon.png"
+          flatpak-builder --user --force-clean --disable-rofiles-fuse \
+            --repo="$PWD/dist/flatpak-repo" "$PWD/dist/flatpak-build" "$STAGE/manifest.yml"
+          flatpak build-bundle \
+            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
+            "$PWD/dist/flatpak-repo" \
+            "$PWD/dist/CreadorCraft-Adventure-linux-x86_64.flatpak" \
+            org.creadoresprogram.CreadorCraftAdventure
+
+      - name: Verify Flatpak (<= 30 MB)
+        run: |
+          ls -lh dist/*.flatpak
+          for f in dist/*.flatpak; do
+            size=$(stat -c%s "$f")
+            echo "$f: $size bytes"
+            test "$size" -le 31457280
+          done
+
+      - name: Upload Flatpak artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CreadorCraftAdventure-Linux-Flatpak
+          path: dist/*.flatpak
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach Flatpak to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*.flatpak
 
   buildapk:
     name: Build APK (Android)

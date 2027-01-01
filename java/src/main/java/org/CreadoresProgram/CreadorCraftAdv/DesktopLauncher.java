@@ -34,12 +34,13 @@ import java.util.zip.ZipInputStream;
  *       arranca {@link MainActivity} por reflexion.</li>
  *   <li>Si no (p. ej. Temurin 8 sin JavaFX), busca una copia ya
  *       cacheada en {@code ~/.creadorcraft/javafx-8/} (o en
- *       {@code CREADORCRAFT_JAVAFX_HOME}). Esa copia es un JDK 8 con
+ *       {@code CREADORCRAFT_JAVAFX_HOME}). Esa copia es un JRE 8 con
  *       JavaFX (Zulu FX) y se relanza el proceso con su binario java,
  *       heredando el classpath actual.</li>
  *   <li>Si no hay copia, descarga el paquete para el SO/arquitectura
  *       actual (URLs configurables con {@code CREADORCRAFT_JAVAFX_URLS},
- *       mirrors por defecto de Azul Zulu FX), verifica tamano/checksum
+ *       mirrors por defecto de Azul Zulu FX; Windows x86/x64, Linux
+ *       x86/x64/ARM64 y macOS x64/ARM64), verifica tamano/checksum
  *       opcional ({@code CREADORCRAFT_JAVAFX_SHA256}), extrae de forma
  *       limpia y segura, y relanza el proceso.</li>
  *   <li>Si la descarga falla (sin red, SO/arquitectura no soportados),
@@ -231,19 +232,12 @@ public final class DesktopLauncher {
         if (!urls.isEmpty()) {
             return urls;
         }
-        /* Mirrors por defecto: Azul Zulu FX 8 (JDK 8 con JavaFX embebido).
-         * 8.98.0.201 (8u514) es el primario; 8.94.0.17 (8u492) el espejo. */
+        /* Mirrors por defecto: Azul Zulu FX 8 JRE (JRE 8 con JavaFX embebido).
+         * 8.98.0.201 (8u514) es el primario; 8.94.0.17 (8u492) el espejo.
+         * Los JRE pesan ~80 MB (frente a ~160 MB del JDK). */
         String base = "https://cdn.azul.com/zulu/bin/";
-        if (platform == Platform.WINDOWS_X64) {
-            urls.add(base + "zulu8.98.0.201-ca-fx-jdk8.0.514-win_x64.zip");
-            urls.add(base + "zulu8.94.0.17-ca-fx-jdk8.0.492-win_x64.zip");
-        } else if (platform == Platform.MACOS_X64) {
-            urls.add(base + "zulu8.98.0.201-ca-fx-jdk8.0.514-macosx_x64.tar.gz");
-            urls.add(base + "zulu8.94.0.17-ca-fx-jdk8.0.492-macosx_x64.tar.gz");
-        } else if (platform == Platform.LINUX_X64) {
-            urls.add(base + "zulu8.98.0.201-ca-fx-jdk8.0.514-linux_x64.tar.gz");
-            urls.add(base + "zulu8.94.0.17-ca-fx-jdk8.0.492-linux_x64.tar.gz");
-        }
+        urls.add(base + "zulu8.98.0.201-ca-fx-jre8.0.514-" + platform.zuluSuffix());
+        urls.add(base + "zulu8.94.0.17-ca-fx-jre8.0.492-" + platform.zuluSuffix());
         return urls;
     }
 
@@ -657,22 +651,39 @@ public final class DesktopLauncher {
     }
 
     private static File locateJavaBinary(File home) {
+        return locateJavaBinary(home, false);
+    }
+
+    /**
+     * Localiza el binario java dentro de un home (JRE, JDK o .app de macOS).
+     * En Windows, {@code preferWindowless} elige {@code javaw.exe} para
+     * relanzar sin abrir una consola.
+     */
+    private static File locateJavaBinary(File home, boolean preferWindowless) {
         if (home == null || !home.isDirectory()) {
             return null;
         }
-        String exe = isWindows() ? "java.exe" : "java";
-        File direct = new File(new File(home, "bin"), exe);
-        if (direct.isFile()) {
-            return direct;
+        String[] names;
+        if (isWindows()) {
+            names = preferWindowless
+                    ? new String[] {"javaw.exe", "java.exe"}
+                    : new String[] {"java.exe", "javaw.exe"};
+        } else {
+            names = new String[] {"java"};
         }
-        File contents = new File(new File(new File(home, "Contents"), "Home"), "bin");
-        File mac = new File(contents, exe);
-        if (mac.isFile()) {
-            return mac;
-        }
-        File jre = new File(new File(new File(home, "jre"), "bin"), exe);
-        if (jre.isFile()) {
-            return jre;
+        File[] binDirs = new File[] {
+                new File(home, "bin"),
+                new File(new File(home, "jre"), "bin"),
+                new File(new File(new File(home, "Contents"), "Home"), "bin"),
+                new File(new File(new File(new File(home, "Contents"), "Home"), "jre"), "bin")
+        };
+        for (File binDir : binDirs) {
+            for (String name : names) {
+                File candidate = new File(binDir, name);
+                if (candidate.isFile()) {
+                    return candidate;
+                }
+            }
         }
         return null;
     }
@@ -700,7 +711,8 @@ public final class DesktopLauncher {
     /* ================= Relanzamiento ================= */
 
     private static boolean relaunchWithJdk(File jdkHome, String[] args) {
-        File java = locateJavaBinary(jdkHome);
+        /* En Windows, javaw.exe evita abrir una ventana de consola. */
+        File java = locateJavaBinary(jdkHome, true);
         if (java == null) {
             return false;
         }
@@ -814,31 +826,68 @@ public final class DesktopLauncher {
     }
 
     private enum Platform {
-        WINDOWS_X64, MACOS_X64, LINUX_X64;
+        WINDOWS_X86("win_i686.zip"),
+        WINDOWS_X64("win_x64.zip"),
+        MACOS_X64("macosx_x64.tar.gz"),
+        MACOS_ARM64("macosx_aarch64.tar.gz"),
+        LINUX_X86("linux_i686.tar.gz"),
+        LINUX_X64("linux_x64.tar.gz"),
+        LINUX_ARM64("linux_aarch64.tar.gz");
+
+        private final String suffix;
+
+        Platform(String suffix) {
+            this.suffix = suffix;
+        }
 
         boolean isZip() {
-            return this == WINDOWS_X64;
+            return this == WINDOWS_X86 || this == WINDOWS_X64;
         }
 
         String archiveSuffix() {
             return isZip() ? ".zip" : ".tar.gz";
         }
 
+        String zuluSuffix() {
+            return suffix;
+        }
+
         static Platform detect() {
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
             String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
             boolean x64 = arch.equals("amd64") || arch.equals("x86_64") || arch.equals("x64");
-            if (!x64) {
-                return null; /* solo x64 empaquetado por Zulu FX 8 */
-            }
+            boolean x86 = arch.equals("x86") || arch.equals("i386") || arch.equals("i486")
+                    || arch.equals("i586") || arch.equals("i686");
+            boolean arm64 = arch.equals("aarch64") || arch.equals("arm64");
             if (os.contains("win")) {
-                return WINDOWS_X64;
+                if (x64) {
+                    return WINDOWS_X64;
+                }
+                if (x86) {
+                    return WINDOWS_X86;
+                }
+                return null;
             }
             if (os.contains("mac") || os.contains("darwin")) {
-                return MACOS_X64;
+                if (x64) {
+                    return MACOS_X64;
+                }
+                if (arm64) {
+                    return MACOS_ARM64;
+                }
+                return null;
             }
             if (os.contains("linux") || os.contains("nix") || os.contains("nux")) {
-                return LINUX_X64;
+                if (x64) {
+                    return LINUX_X64;
+                }
+                if (x86) {
+                    return LINUX_X86;
+                }
+                if (arm64) {
+                    return LINUX_ARM64;
+                }
+                return null;
             }
             return null;
         }

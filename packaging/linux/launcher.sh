@@ -1,0 +1,242 @@
+#!/bin/sh
+# Lanzador de escritorio POSIX para CreadorCraft Adventure (Linux y macOS).
+#
+# Se usa en los paquetes: deb, rpm, AppImage, snap, flatpak y .app de macOS.
+# El paquete NO incluye Java (limite de 30 MB); este script usa, por orden:
+#   1. CREADORCRAFT_JAVA (si esta definido y es Java >= 8)
+#   2. CREADORCRAFT_JAVAFX_HOME o cache ~/.creadorcraft/javafx-8/jdk
+#   3. java del sistema (>= 8)
+#   4. descarga de Zulu FX 8 JRE (con JavaFX) para SO/arquitectura actual
+#   5. navegador del sistema con la web oficial (fallo silencioso)
+# El JAR usa DesktopLauncher, que a su vez detecta/descarga JavaFX 8 si el
+# Java encontrado no lo trae.
+
+set -u
+
+APP_NAME="CreadorCraft Adventure"
+WEB_URL="https://creadores-program.github.io/CreadorCraft-Adventure"
+JAR_NAME="CreadorCraft-Adventure-desktop.jar"
+
+SCRIPT_PATH="$0"
+case "$SCRIPT_PATH" in
+    */*) SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" 2>/dev/null && pwd -P) ;;
+    *)   SCRIPT_DIR=$(pwd -P) ;;
+esac
+[ -n "${SCRIPT_DIR:-}" ] || SCRIPT_DIR="."
+
+# Localizar el JAR en las distintas disposiciones de paquete.
+JAR=""
+for cand in \
+    "${CREADORCRAFT_JAR:-}" \
+    "$SCRIPT_DIR/$JAR_NAME" \
+    "$SCRIPT_DIR/../Java/$JAR_NAME" \
+    "$SCRIPT_DIR/../lib/creadorcraft/$JAR_NAME" \
+    "$SCRIPT_DIR/../share/creadorcraft/$JAR_NAME" \
+    "${APPDIR:+$APPDIR/usr/lib/creadorcraft/$JAR_NAME}" \
+    "${SNAP:+$SNAP/usr/lib/creadorcraft/$JAR_NAME}" \
+    "/app/share/creadorcraft/$JAR_NAME" \
+    "/usr/lib/creadorcraft/$JAR_NAME" \
+    "/usr/local/lib/creadorcraft/$JAR_NAME"; do
+    if [ -n "$cand" ] && [ -f "$cand" ]; then
+        JAR="$cand"
+        break
+    fi
+done
+
+if [ -z "$JAR" ]; then
+    echo "$APP_NAME: no se encontro $JAR_NAME" >&2
+    exit 1
+fi
+
+CACHE_DIR="${CREADORCRAFT_JAVAFX_CACHE:-$HOME/.creadorcraft/javafx-8}"
+JDK_DIR="${CREADORCRAFT_JAVAFX_HOME:-$CACHE_DIR/jdk}"
+
+is_java8plus() {
+    [ -n "${1:-}" ] && [ -x "$1" ] || return 1
+    ver=$("$1" -version 2>&1 | sed -n 's/.*version "\([^"]*\)".*/\1/p' | head -n 1)
+    case "$ver" in
+        1.8.*) return 0 ;;
+        1.*) return 1 ;;
+        [1-9]*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+find_cached_java() {
+    for cand in \
+        "$JDK_DIR/bin/java" \
+        "$JDK_DIR/jre/bin/java" \
+        "$JDK_DIR/Contents/Home/bin/java" \
+        "$JDK_DIR/Contents/Home/jre/bin/java"; do
+        if is_java8plus "$cand"; then
+            printf '%s\n' "$cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
+download_cmd() {
+    URL="$1"
+    DEST="$2"
+    if command -v curl >/dev/null 2>&1; then
+        if curl -fsSL --connect-timeout 15 --retry 2 -o "$DEST" "$URL" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    if command -v wget >/dev/null 2>&1; then
+        if wget -q -T 30 -O "$DEST" "$URL" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+platform_suffix() {
+    os=$(uname -s 2>/dev/null)
+    arch=$(uname -m 2>/dev/null)
+    case "$os" in
+        Linux)
+            case "$arch" in
+                x86_64|amd64) echo "linux_x64.tar.gz" ;;
+                i386|i486|i586|i686|x86) echo "linux_i686.tar.gz" ;;
+                aarch64|arm64) echo "linux_aarch64.tar.gz" ;;
+                *) return 1 ;;
+            esac
+            ;;
+        Darwin)
+            case "$arch" in
+                x86_64|amd64) echo "macosx_x64.tar.gz" ;;
+                arm64|aarch64) echo "macosx_aarch64.tar.gz" ;;
+                *) return 1 ;;
+            esac
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+download_jre() {
+    suffix=$(platform_suffix) || return 1
+    mkdir -p "$CACHE_DIR" 2>/dev/null || return 1
+
+    # Bloqueo simple entre instancias concurrentes.
+    lock="$CACHE_DIR/.lock"
+    tries=0
+    while ! mkdir "$lock" 2>/dev/null; do
+        if find_cached_java >/dev/null 2>&1; then
+            return 0
+        fi
+        tries=$((tries + 1))
+        if [ "$tries" -gt 120 ]; then
+            return 1
+        fi
+        sleep 1
+    done
+
+    rc=1
+    staging="$CACHE_DIR/.staging-$$"
+    archive="$CACHE_DIR/.download-$$.tar.gz"
+    if find_cached_java >/dev/null 2>&1; then
+        rc=0
+    else
+        base="https://cdn.azul.com/zulu/bin/"
+        urls="${CREADORCRAFT_JAVAFX_URLS:-}"
+        if [ -n "$urls" ]; then
+            old_ifs=$IFS
+            IFS=','
+            # shellcheck disable=SC2086
+            set -- $urls
+            IFS=$old_ifs
+        else
+            set -- \
+                "${base}zulu8.98.0.201-ca-fx-jre8.0.514-${suffix}" \
+                "${base}zulu8.94.0.17-ca-fx-jre8.0.492-${suffix}"
+        fi
+        for url in "$@"; do
+            [ -n "$url" ] || continue
+            rm -rf "$staging" "$archive"
+            mkdir -p "$staging" || continue
+            if ! download_cmd "$url" "$archive"; then
+                rm -rf "$staging" "$archive"
+                continue
+            fi
+            # Tamano minimo razonable (un JRE FX 8 ronda 70-90 MB).
+            size=$(wc -c < "$archive" 2>/dev/null | tr -d ' ')
+            if [ -z "$size" ] || [ "$size" -lt 1000000 ]; then
+                rm -rf "$staging" "$archive"
+                continue
+            fi
+            if ! tar -xzf "$archive" -C "$staging" 2>/dev/null; then
+                rm -rf "$staging" "$archive"
+                continue
+            fi
+            java_bin=$(find "$staging" -type f -path '*/bin/java' 2>/dev/null | head -n 1)
+            if [ -z "$java_bin" ]; then
+                rm -rf "$staging" "$archive"
+                continue
+            fi
+            java_home=$(dirname -- "$(dirname -- "$java_bin")")
+            rm -rf "$JDK_DIR"
+            if mv "$java_home" "$JDK_DIR" 2>/dev/null; then
+                chmod +x "$JDK_DIR"/bin/* 2>/dev/null || true
+                chmod +x "$JDK_DIR"/jre/bin/* 2>/dev/null || true
+                printf 'ok\n' > "$JDK_DIR/.ready" 2>/dev/null || true
+                if find_cached_java >/dev/null 2>&1; then
+                    rc=0
+                    rm -rf "$staging" "$archive"
+                    break
+                fi
+            fi
+            rm -rf "$staging" "$archive"
+        done
+    fi
+    rm -rf "$staging" "$archive"
+    rmdir "$lock" 2>/dev/null || true
+    return "$rc"
+}
+
+# 1) Java explicito
+JAVA=""
+if [ -n "${CREADORCRAFT_JAVA:-}" ] && is_java8plus "$CREADORCRAFT_JAVA"; then
+    JAVA="$CREADORCRAFT_JAVA"
+fi
+
+# 2) Cache de JavaFX 8 (Zulu FX JRE)
+if [ -z "$JAVA" ]; then
+    if cached=$(find_cached_java); then
+        JAVA="$cached"
+    fi
+fi
+
+# 3) Java del sistema
+if [ -z "$JAVA" ]; then
+    sysjava=$(command -v java 2>/dev/null || true)
+    if [ -n "$sysjava" ] && is_java8plus "$sysjava"; then
+        JAVA="$sysjava"
+    fi
+fi
+
+# 4) Descarga de JRE Zulu FX 8
+if [ -z "$JAVA" ]; then
+    if download_jre; then
+        if cached=$(find_cached_java); then
+            JAVA="$cached"
+        fi
+    fi
+fi
+
+if [ -n "$JAVA" ]; then
+    # shellcheck disable=SC2086
+    exec "$JAVA" ${CREADORCRAFT_JAVA_OPTS:-} -jar "$JAR" "$@"
+fi
+
+# 5) Fallback final: abrir la web oficial sin errores ni dialogos.
+if command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$WEB_URL" >/dev/null 2>&1 &
+elif command -v open >/dev/null 2>&1; then
+    open "$WEB_URL" >/dev/null 2>&1 &
+elif command -v gio >/dev/null 2>&1; then
+    gio open "$WEB_URL" >/dev/null 2>&1 &
+fi
+echo "$APP_NAME: no se pudo iniciar Java. Abre $WEB_URL" >&2
+exit 0

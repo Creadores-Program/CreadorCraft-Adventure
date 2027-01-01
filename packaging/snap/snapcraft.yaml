@@ -1,0 +1,39 @@
+# Snap de CreadorCraft Adventure (amd64).
+#
+# Confinamiento "classic": el snap necesita (1) red para descargar el
+# JavaFX 8 JRE en el primer arranque y (2) acceso al socket IPC de Discord
+# para Rich Presence. Con "strict", AppArmor bloquea el socket de Discord
+# (no existe interfaz de snapd que lo permita), asi que classic es la
+# unica opcion que mantiene el Rich Presence funcionando.
+#
+# El snap NO incluye JVM; el lanzador usa Java 8+ del sistema o descarga
+# Zulu FX 8 JRE (~80 MB) en el primer arranque. Tamano del .snap < 3 MB.
+name: creadorcraft-adventure
+title: CreadorCraft Adventure
+base: core22
+confinement: classic
+grade: stable
+version: '1.0.0-beta'
+
+summary: Cliente de escritorio de CreadorCraft Adventure
+description: |
+  RPG sandbox medieval indie de codigo abierto. Cliente de escritorio
+  JavaFX 8 con Rich Presence de Discord (estados menus, servidor oficial
+  y servidor de comunidad). Descarga JavaFX 8 en el primer arranque.
+
+icon: snap/gui/creadorcraft-adventure.png
+
+apps:
+  creadorcraft-adventure:
+    command: bin/launcher.sh
+
+parts:
+  app:
+    plugin: dump
+    source: .
+    stage-packages:
+      - ca-certificates
+      - curl
+    organize:
+      CreadorCraft-Adventure-desktop.jar: usr/lib/creadorcraft/CreadorCraft-Adventure-desktop.jar
+      launcher.sh: bin/launcher.sh
