@@ -2,22 +2,38 @@ package org.CreadoresProgram.CreadorCraftAdv;
 
 import android.app.Activity;
 import android.content.ComponentCallbacks2;
-import android.os.Bundle;
-import android.os.Build;
+import android.content.Context;
 import android.net.http.SslError;
+import android.os.Build;
+import android.os.Bundle;
+import android.security.KeyChain;
+import android.security.KeyChainAliasCallback;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.ClientCertRequest;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
-import android.webkit.WebChromeClient;
-import android.webkit.CookieManager;
-import android.webkit.WebResourceRequest;
-import android.webkit.SslErrorHandler;
+import android.webkit.WebViewClient;
+
+import java.security.PrivateKey;
+import java.security.cert.X509Certificate;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
     private WebView webView;
+    private static final String URL_BASE = "https://creadores-program.github.io/CreadorCraft-Adventure";
     @Override
     protected void onCreate(Bundle savedInstanceState){
         super.onCreate(savedInstanceState);
+        applyFullscreen();
         setContentView(R.layout.layout_main);
         this.webView = (WebView) findViewById(R.id.webview);
         WebSettings webSettings = webView.getSettings();
@@ -66,7 +82,7 @@ public class MainActivity extends Activity {
                 return handleUrlLoading(view, url);
             }
             private boolean handleUrlLoading(WebView view, String url){
-                if(url == null || url.startsWith("https://creadores-program.github.io/CreadorCraft-Adventure")){
+                if(url == null || url.startsWith(URL_BASE)){
                     return false;
                 }
                 return true;
@@ -110,7 +126,72 @@ public class MainActivity extends Activity {
         });
         webSettings.setUserAgentString("Mozilla/5.0 (Linux; Android 13; CreadorCraft Launcher) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Mobile Safari/537.36 CreadorCraftLauncher/1.0 (Android)");
         webView.setBackgroundColor(0x16110B);
-        //loadUrl
+        String lang = java.util.Locale.getDefault().getLanguage();
+        String code = (lang != null && (lang.startsWith("es") || lang.startsWith("pt") || lang.startsWith("it") || lang.startsWith("fr")))
+            ? lang.substring(0, 2).toLowerCase(java.util.Locale.US)
+            : "en";
+        webView.loadUrl(URL_BASE + "/" + code);
+    }
+
+    private void applyFullscreen() {
+        Window window = getWindow();
+        if (window == null) return;
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.HONEYCOMB) {
+            requestWindowFeature(Window.FEATURE_NO_TITLE);
+            window.setFlags(
+                WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                WindowManager.LayoutParams.FLAG_FULLSCREEN
+            );
+            fullscreenActive = true;
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            int flags = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
+                flags |= View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                flags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            }
+            window.getDecorView().setSystemUiVisibility(flags);
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                WindowManager.LayoutParams lp = window.getAttributes();
+                lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(lp);
+            }
+            fullscreenActive = true;
+            return;
+        }
+
+        try {
+            window.setDecorFitsSystemWindows(false);
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                controller.setSystemBarsBehavior(
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                );
+            }
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(lp);
+            fullscreenActive = true;
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyFullscreen();
+        }
     }
     @Override
     public void onBackPressed() {
