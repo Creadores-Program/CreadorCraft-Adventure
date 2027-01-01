@@ -21,6 +21,8 @@
  *   11-game.js      - Sesión de juego: glue de red <-> motor RetroDual2D (desacoplado)
  *   12-main.js      - Arranque
  *   13-cinematics.js - Cinemáticas de fondo del menú (precarga + rotación 2 min)
+ *   14-discord.js    - Rich Presence de Discord (puente con el wrapper
+ *                      JavaFX: 3 estados, i18n, dedup/debounce, no-op sin él)
  *
  * El motor RetroDual2D se carga bajo demanda al entrar a un servidor;
  * si falla, la interfaz local sigue siendo navegable.
@@ -2493,6 +2495,11 @@
             if (isMenuScreen(id)) { CCAW.cinematics.start(); }
             else { CCAW.cinematics.stop(); }
         }
+        /* Rich Presence de Discord: los menus anuncian el estado 1
+         * ('menus', con dedup/debounce); las pantallas de juego no
+         * tocan aqui — al entrar en partida llama setServer() el
+         * modulo de juego (14-discord.js). */
+        if (CCAW.discord) { CCAW.discord.onScreen(id); }
         /* Wakeup del servicio de cuentas al abrir la interfaz de login:
          * arranca la cadena de reintentos de 30 s mientras el usuario
          * escribe su código (el servicio gratuito puede tardar en
@@ -3966,7 +3973,11 @@
             gotLevel: false,
             gotAssets: false,
             doneSent: false,
-            ticket: null
+            ticket: null,
+            /* Rich Presence: ¿es el servidor oficial? (configura el
+             * estado 2 frente al 3 en 14-discord.js). */
+            isOfficial: !!(CCAW.config && CCAW.config.officialServerUrl &&
+                           addr === CCAW.config.officialServerUrl)
         };
         CCAW.ui.show('screen-gameload');
         this._setStage(1);
@@ -4136,6 +4147,12 @@
             }
             self.inGame = true;
             CCAW.ui.show('screen-game');
+            /* Rich Presence: estado 2 (oficial) o 3 (comunidad) con
+             * nombre/direccion; no-op seguro sin puente. */
+            if (CCAW.discord) {
+                CCAW.discord.setServer(session.isOfficial,
+                                        session.name, session.addr);
+            }
             /* Reproduce todo lo que llegó antes del arranque. */
             if (session.preBuffer) {
                 var i;
@@ -4240,6 +4257,10 @@
                 CCAW.theme.init(val);
                 CCAW.audio.initUnlock();
                 CCAW.ui.init();
+                /* Rich Presence de Discord (no-op sin wrapper). */
+                if (CCAW.discord && typeof CCAW.discord.init === 'function') {
+                    CCAW.discord.init();
+                }
             });
         });
     }
@@ -4641,4 +4662,208 @@
     };
 
     CCAW.cinematics = new CCACinematics();
+})(this);
+
+/* 14-discord.js — Adaptador del Rich Presence de Discord.
+ *
+ * Puente con el wrapper de escritorio (JavaFX): el MainActivity expone
+ * window.discordRpc (DiscordRpcBridge via JSObject) con el contrato
+ *   isAvailable()/isConnected()/isEnabled()/setEnabled(b)/
+ *   clearPresence()/updateState(estado, detalles, texto, direccion,
+ *   etiquetaBoton) -> boolean
+ *
+ * Reglas de este adaptador:
+ *   - DETECCION SEGURA: sin window.discordRpc (navegador, PWA, Android,
+ *     Discord cerrado) TODO es no-op silencioso; nunca lanza ni ensucia
+ *     la consola. La cache solo es positiva (la inyeccion puede llegar
+ *     tras el arranque).
+ *   - 3 ESTADOS: 'menus' (sin invitacion), 'official_server' y
+ *     'custom_server' (ambos con boton de invitacion; la URL base la
+ *     fija Java, JS solo aporta la etiqueta traducida).
+ *   - I18N: todos los textos visibles salen de las claves rpc.* del
+ *     idioma de la pagina (localizacion estatica del build); al ser
+ *     parte del payload, un cambio de idioma implica payload distinto
+ *     y la deduplicacion lo reenvia sola.
+ *   - ANTI-SPAM IPC: deduplicacion (payload identico al ultimo
+ *     despachado = no-op, cancelando tambien el pendiente) + debounce
+ *     de cola (rafagas de navegacion entre menus -> 1 solo envio, el
+ *     mas reciente); las entradas a partida (setServer) van INMEDIATAS.
+ *   - CICLO DE VIDA: beforeunload/pagehide limpian la presencia; al
+ *     arrancar se anuncia 'menus'.
+ */
+(function (window) {
+    'use strict';
+    var CCAW = window.CCAW;
+    var on = CCAW.compat.on;
+
+    var STATE_MENUS = 'menus';
+    var STATE_OFFICIAL = 'official_server';
+    var STATE_CUSTOM = 'custom_server';
+
+    /* Discord limita el IPC (~5 actualizaciones / 20 s): el debounce
+     * colapsa las rafagas de navegacion entre menus en un solo envio. */
+    var DEBOUNCE_MS = 1500;
+
+    function CCADiscord() {
+        this._bridgeCache = null;
+        this._last = null;     /* ultimo payload DESPACHADO (dedup) */
+        this._pending = null;  /* payload esperando al debounce */
+        this._timer = null;
+    }
+
+    /** Clave i18n del idioma de la pagina (localizacion estatica). */
+    CCADiscord.prototype._str = function (key) {
+        var s = (CCAW.config && CCAW.config.strings) || {};
+        return s[key] !== undefined ? s[key] : key;
+    };
+
+    /** Deteccion segura del puente; cache SOLO positiva (inyeccion
+     *  tardia posible: el puente se registra tras SUCCEEDED). */
+    CCADiscord.prototype._bridge = function () {
+        if (this._bridgeCache) { return this._bridgeCache; }
+        var b = null;
+        try {
+            var o = window.discordRpc;
+            if (o && typeof o.updateState === 'function' &&
+                typeof o.clearPresence === 'function' &&
+                typeof o.setEnabled === 'function') {
+                b = o;
+            }
+        } catch (e) { b = null; }
+        if (b) { this._bridgeCache = b; }
+        return b;
+    };
+
+    /** ¿Payload identico al ultimo despachado (o al pendiente)? */
+    CCADiscord.prototype._samePayload = function (a, b) {
+        return !!(a && b &&
+            a.state === b.state &&
+            a.details === b.details &&
+            a.text === b.text &&
+            a.serverAddress === b.serverAddress &&
+            a.inviteLabel === b.inviteLabel);
+    };
+
+    /** Despacha el payload al puente (nunca lanza). */
+    CCADiscord.prototype._dispatch = function (payload) {
+        var b = this._bridge();
+        if (!b) { return; }
+        try {
+            b.updateState(payload.state, payload.details, payload.text,
+                          payload.serverAddress, payload.inviteLabel);
+        } catch (e) { /* puente roto: silencio seguro */ }
+        this._last = payload;
+    };
+
+    CCADiscord.prototype._cancelTimer = function () {
+        if (this._timer) {
+            window.clearTimeout(this._timer);
+            this._timer = null;
+        }
+    };
+
+    /** Encola con debounce (menus). Latest-wins: rafagas -> 1 envio. */
+    CCADiscord.prototype._push = function (payload) {
+        var self = this;
+        this._pending = payload;
+        if (this._samePayload(payload, this._last)) {
+            /* Sin cambios reales: no molestar a Discord y cancelar
+             * cualquier pendiente que también haya quedado obsoleto. */
+            this._pending = null;
+            this._cancelTimer();
+            return;
+        }
+        this._cancelTimer();
+        this._timer = window.setTimeout(function () {
+            self._timer = null;
+            if (self._pending && !self._samePayload(self._pending, self._last)) {
+                self._dispatch(self._pending);
+            }
+            self._pending = null;
+        }, DEBOUNCE_MS);
+    };
+
+    /** Envio INMEDIATO (entrar a partida): transicion significativa. */
+    CCADiscord.prototype._pushNow = function (payload) {
+        this._cancelTimer();
+        this._pending = null;
+        if (this._samePayload(payload, this._last)) { return; }
+        this._dispatch(payload);
+    };
+
+    /* ================= API publica ================= */
+
+    /** Estado 1: en menus (sin invitacion ni direccion). */
+    CCADiscord.prototype.menus = function () {
+        this._push({
+            state: STATE_MENUS,
+            details: this._str('rpc.menus.details'),
+            text: this._str('rpc.text.default'),
+            serverAddress: null,
+            inviteLabel: null
+        });
+    };
+
+    /**
+     * Estados 2/3: dentro de un servidor.
+     * @param official true = servidor oficial (2), false = comunidad (3)
+     * @param name     nombre del servidor (solo comunidad: se anade a detalles)
+     * @param addr     direccion (solo comunidad: la une Java al texto)
+     * @param players  jugadores conectados si se conocen (opcional)
+     */
+    CCADiscord.prototype.setServer = function (official, name, addr, players) {
+        var details;
+        var text;
+        if (official) {
+            details = this._str('rpc.official.details');
+            addr = null;              /* el oficial no publica direccion */
+        } else {
+            details = this._str('rpc.custom.details') +
+                (name ? ' \u2014 ' + name : '');
+        }
+        if (typeof players === 'number' && players >= 0) {
+            text = this._str('rpc.text.players').replace('%s', String(players));
+        } else {
+            text = this._str('rpc.text.default');
+        }
+        this._pushNow({
+            state: official ? STATE_OFFICIAL : STATE_CUSTOM,
+            details: details,
+            text: text,
+            serverAddress: official ? null : (addr || null),
+            inviteLabel: this._str('rpc.invite')
+        });
+    };
+
+    /** Limpia la presencia (cierre/recarga de pagina). */
+    CCADiscord.prototype.clear = function () {
+        this._cancelTimer();
+        this._pending = null;
+        this._last = null;
+        var b = this._bridge();
+        if (b) {
+            try { b.clearPresence(); } catch (e) { /* silencio seguro */ }
+        }
+    };
+
+    /** Hook de pantallas (10-ui.js show()): menus -> estado 1. Las
+     *  pantallas de juego no tocan: al entrar a partida llama
+     *  setServer() el modulo de juego (11-game.js). */
+    CCADiscord.prototype.onScreen = function (screenId) {
+        if (screenId === 'screen-menu' || screenId === 'screen-play' ||
+            screenId === 'screen-settings' || screenId === 'screen-account' ||
+            screenId === 'screen-servers') {
+            this.menus();
+        }
+    };
+
+    /** Arranque: presencia inicial de menus + limpieza al cerrar. */
+    CCADiscord.prototype.init = function () {
+        var self = this;
+        on(window, 'beforeunload', function () { self.clear(); });
+        on(window, 'pagehide', function () { self.clear(); });
+        this.menus();
+    };
+
+    CCAW.discord = new CCADiscord();
 })(this);
