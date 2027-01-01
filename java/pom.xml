@@ -19,15 +19,6 @@
 
     <build>
         <finalName>CreadorCraft-Adventure-desktop</finalName>
-        <resources>
-            <!-- Icono de ventana empaquetado desde la web (resource /icon.png). -->
-            <resource>
-                <directory>${project.basedir}/../web/assets</directory>
-                <includes>
-                    <include>icon.png</include>
-                </includes>
-            </resource>
-        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
