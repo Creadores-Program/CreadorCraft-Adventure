@@ -1,6 +1,7 @@
 package org.CreadoresProgram.CreadorCraftAdv;
 
 import android.app.Activity;
+import android.content.ComponentCallbacks2;
 import android.os.Bundle;
 import android.os.Build;
 import android.webkit.ClientCertRequest;
