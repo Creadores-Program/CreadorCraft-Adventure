@@ -548,11 +548,31 @@ public class MainActivity extends Activity {
         public synchronized int playMusic(String url, float volume) {
             musicVolume = clampVolume(volume);
             musicWanted = true;
-            musicUrl = url == null ? "" : url;
-            File f = fileFor(musicUrl);
+            String u = url == null ? "" : url;
+            File f = fileFor(u);
+
+            /* IDEMPOTENCIA — critico: el JS llama a playMusic() cada vez
+             * que se muestra una pantalla de menú (show() de 10-ui.js) y
+             * cada clic de botón navega entre ellas; recrear el
+             * MediaPlayer REINICIARIA la musica DESDE EL INICIO en cada
+             * clic (bug visto en el cliente nativo). Con el MISMO URL:
+             * si ya suena, solo se sincroniza el volumen; si esta pausada
+             * (p. ej. onPause de la Activity), se retoma DONDE IBA sin
+             * recrear. Solo se recrea si cambia la URL o el player esta
+             * ausente/roto. */
+            boolean sameUrl = u.equals(musicUrl);
+            musicUrl = u;
+            if (musicPlayer != null && sameUrl) {
+                try { musicPlayer.setVolume(musicVolume, musicVolume); } catch (Throwable ignored) {}
+                boolean playing = false;
+                try { playing = musicPlayer.isPlaying(); } catch (Throwable ignored) {}
+                if (playing) { return 1; }
+                try { musicPlayer.start(); return 1; } catch (Throwable ignored) {}
+                /* player roto (no arranca): recrear abajo. */
+            }
             if (isCached(f)) { startMusic(f); return 1; }
             try {
-                downloadAsync(musicUrl, f, 1, 0f);
+                downloadAsync(u, f, 1, 0f);
                 return 2;   /* descargando: arrancara solo */
             } catch (Throwable t) {
                 return 0;
