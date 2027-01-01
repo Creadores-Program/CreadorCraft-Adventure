@@ -1607,6 +1607,17 @@
  *    con fade-in de bajo a alto. Ambos .ogg son Vorbis (decodificable
  *    desde Android 2.3, a diferencia de Opus que llega en Android 5).
  *
+ *  - Rutas de reproducción, POR PRIORIDAD (la primera disponible gana):
+ *      1) PUENTE NATIVO window.ccaNativeAudio (MainActivity del cliente
+ *         Android: MediaPlayer por JavascriptInterface): la única ruta
+ *         fiable en el WebView de Android < 5, donde TODO medio HTML5
+ *         está roto (<audio> y <video>). Los .ogg suenan desde el APK
+ *         (el streaming remoto también falla en < 4.3: sin SNI para
+ *         GitHub Pages). Funciona en cualquier versión de Android.
+ *      2) Modo LEGACY <video> oculto (Android < 5 sin puente, p. ej.
+ *         APKs viejos): ver más abajo.
+ *      3) <audio> HTML5 normal (navegadores, PWA, Android 5+).
+ *
  *  - CAUSA RAÍS del audio roto en Android 4: el WebView de Android < 5
  *    (WebKit hasta 4.3; Chromium 30 aún problemático en 4.4) tiene el
  *    pipeline de <audio> HTML5 ROTO: play() no suena aunque no lance
@@ -1655,6 +1666,7 @@
         this._unduckFade = null;       /* efecto reproductor: fadeIn de vuelta */
         this._legacyCache = undefined; /* ¿WebView Android < 5? (memoizado) */
         this._resumeAfterClick = false; /* legacy: el clic pausó la música */
+        this._bridgeCache = null;       /* puente nativo ccaNativeAudio (app) */
     }
 
     CCAAudio.prototype._makeAudio = function (src, loop) {
@@ -1752,6 +1764,28 @@
         return legacy;
     };
 
+    /* Puente de audio NATIVO de la app Android (window.ccaNativeAudio,
+     * MediaPlayer por JavascriptInterface): la UNICA ruta de audio
+     * fiable en el WebView de Android < 5, donde el pipeline de medios
+     * HTML5 está roto por completo (<audio> Y <video>). Se detecta por
+     * presencia y se memoriza solo si existe (la inyección ocurre antes
+     * de cargar la página). En navegadores/PWA no existe y todo sigue
+     * por <audio>/<video>. */
+    CCAAudio.prototype._bridge = function () {
+        if (this._bridgeCache) { return this._bridgeCache; }
+        var b = null;
+        try {
+            var o = window.ccaNativeAudio;
+            if (o && typeof o.playMusic === 'function' &&
+                typeof o.stopMusic === 'function' &&
+                typeof o.playClick === 'function') {
+                b = o;
+            }
+        } catch (e) { b = null; }
+        if (b) { this._bridgeCache = b; }
+        return b;
+    };
+
     /** Silencio total (ajuste muteAll): apaga música y clics. */
     CCAAudio.prototype._muted = function () {
         var st = CCAW.theme && CCAW.theme.settings;
@@ -1760,6 +1794,13 @@
 
     /** Aplica el volumen de la música ya reproducida (cambio en vivo). */
     CCAAudio.prototype.applyVolumes = function () {
+        var bridge = this._bridge();
+        if (bridge) {
+            if (this._musicWanted && !this._muted()) {
+                try { bridge.setMusicVolume(this._vol('musicVol')); } catch (e) { }
+            }
+            return;
+        }
         var m = this.menuAudio;
         if (!m || m._ccaw_dead || this._muted()) { return; }
         try { m.volume = this._vol('musicVol'); } catch (e) { }
@@ -1789,6 +1830,13 @@
      * al terminar el clic. */
     CCAAudio.prototype.playClick = function () {
         var self = this;
+        var bridge = self._bridge();
+        if (bridge) {
+            /* MediaPlayer nativo: mezcla música + clic sin duck. */
+            if (self._muted()) { return; }
+            try { bridge.playClick(self._vol('clickVol')); } catch (e) { }
+            return;
+        }
         if (!this._clickAudio) {
             var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
             this._clickAudio = this._makeAudio(base + '/audio/click.ogg', false);
@@ -1894,6 +1942,14 @@
         this._musicWanted = true;
         if (!this.enabled) { return; }
         if (this._muted()) { return; }
+        var bridge = this._bridge();
+        if (bridge) {
+            /* Nativo: sin autoplay bloqueado, sin fades (el volumen se
+             * fija al arrancar; los cambios pasan por setMusicVolume). */
+            this.menuFading = false;
+            try { bridge.playMusic(this._vol('musicVol')); } catch (e) { }
+            return;
+        }
         if (this.menuFading) { return; }
         if (!this.menuAudio) {
             var base = (CCAW.config && CCAW.config.assetsBase) || 'assets';
@@ -1960,6 +2016,13 @@
         if (this._fadeTimer) {
             window.clearInterval(this._fadeTimer);
             this._fadeTimer = null;
+        }
+        var bridge = this._bridge();
+        if (bridge) {
+            this._resumeAfterClick = false;
+            this.menuFading = false;
+            try { bridge.stopMusic(); } catch (e) { }
+            return;
         }
         if (!a || this.menuFading) { return; }
         if (this._legacyAndroid()) {
