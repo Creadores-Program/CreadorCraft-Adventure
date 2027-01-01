@@ -60,6 +60,36 @@ public final class DiscordRichPresenceClient implements Closeable {
     }
 
     /**
+     * ¿Podria funcionar el RPC ahora? (diagnostico BARATO: no abre
+     * sockets salvo que ya este conectado; en unix solo comprueba que
+     * exista algun socket candidato de Discord, en Windows no hay forma
+     * barata de sondear pipes y devuelve el estado de habilitacion).
+     * El envio real sigue siendo de fallo silencioso.
+     */
+    public boolean isAvailable() {
+        if (!enabled.get()) {
+            return false;
+        }
+        if (connected.get()) {
+            return true;
+        }
+        return hasCandidateTransport();
+    }
+
+    private boolean hasCandidateTransport() {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (os.contains("win")) {
+            return true; /* sondeo de named pipes no trivial: optimista */
+        }
+        for (String path : candidateUnixSocketPaths()) {
+            if (new File(path).exists()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Activa o desactiva Rich Presence. Si se desactiva, limpia la actividad actual.
      */
     public void setEnabled(boolean enable) {
@@ -77,6 +107,22 @@ public final class DiscordRichPresenceClient implements Closeable {
                                final String largeImageKey,
                                final String largeImageText,
                                final Long startTimestampSeconds) {
+        updatePresence(details, state, largeImageKey, largeImageText,
+                startTimestampSeconds, null, null);
+    }
+
+    /**
+     * Variante con BOTON de invitacion (Discord muestra hasta 2; aqui 1).
+     * El cliente RPC ya es thread-safe (executor + atomics), asi que
+     * puede llamarse desde cualquier hilo (JavaFX o puente JS).
+     */
+    public void updatePresence(final String details,
+                               final String state,
+                               final String largeImageKey,
+                               final String largeImageText,
+                               final Long startTimestampSeconds,
+                               final String buttonLabel,
+                               final String buttonUrl) {
         if (!enabled.get()) {
             return;
         }
@@ -90,7 +136,8 @@ public final class DiscordRichPresenceClient implements Closeable {
                     return;
                 }
                 String payload = buildSetActivityJson(
-                        details, state, largeImageKey, largeImageText, startTimestampSeconds
+                        details, state, largeImageKey, largeImageText,
+                        startTimestampSeconds, buttonLabel, buttonUrl
                 );
                 sendFrame(OP_FRAME, payload);
             }
@@ -278,7 +325,9 @@ public final class DiscordRichPresenceClient implements Closeable {
                                          String state,
                                          String largeImageKey,
                                          String largeImageText,
-                                         Long startTimestampSeconds) {
+                                         Long startTimestampSeconds,
+                                         String buttonLabel,
+                                         String buttonUrl) {
         StringBuilder assets = new StringBuilder();
         if (largeImageKey != null && !largeImageKey.isEmpty()) {
             assets.append("\"large_image\":\"").append(escapeJson(largeImageKey)).append("\"");
@@ -299,6 +348,16 @@ public final class DiscordRichPresenceClient implements Closeable {
         }
         if (assets.length() > 0) {
             activity.append("\"assets\":{").append(assets).append("},");
+        }
+        /* Boton de invitacion (limites de Discord: etiqueta 32 chars;
+         * URL solo http/https, ya validada por el puente). */
+        if (buttonLabel != null && !buttonLabel.isEmpty()
+                && buttonUrl != null && !buttonUrl.isEmpty()) {
+            activity.append("\"buttons\":[{\"label\":\"")
+                    .append(escapeJson(buttonLabel))
+                    .append("\",\"url\":\"")
+                    .append(escapeJson(buttonUrl))
+                    .append("\"}],");
         }
         if (activity.length() > 0 && activity.charAt(activity.length() - 1) == ',') {
             activity.setLength(activity.length() - 1);

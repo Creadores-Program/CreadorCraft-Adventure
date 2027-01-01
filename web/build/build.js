@@ -32,7 +32,8 @@ var DIST = path.join(ROOT, 'dist');
 var SRC_ORDER = [
     '00-header.js', '01-compat.js', '02-buf.js', '03-http.js', '04-ws.js',
     '05-proto.js', '06-auth.js', '07-store.js', '08-audio.js', '09-theme.js',
-    '10-ui.js', '11-game.js', '12-main.js', '13-cinematics.js'
+    '10-ui.js', '11-game.js', '12-main.js', '13-cinematics.js',
+    '14-discord.js'
 ];
 
 var LANGS = ['en', 'es', 'pt', 'it', 'fr'];

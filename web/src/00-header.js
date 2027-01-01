@@ -21,6 +21,8 @@
  *   11-game.js      - Sesión de juego: glue de red <-> motor RetroDual2D (desacoplado)
  *   12-main.js      - Arranque
  *   13-cinematics.js - Cinemáticas de fondo del menú (precarga + rotación 2 min)
+ *   14-discord.js    - Rich Presence de Discord (puente con el wrapper
+ *                      JavaFX: 3 estados, i18n, dedup/debounce, no-op sin él)
  *
  * El motor RetroDual2D se carga bajo demanda al entrar a un servidor;
  * si falla, la interfaz local sigue siendo navegable.

@@ -76,6 +76,11 @@
             if (isMenuScreen(id)) { CCAW.cinematics.start(); }
             else { CCAW.cinematics.stop(); }
         }
+        /* Rich Presence de Discord: los menus anuncian el estado 1
+         * ('menus', con dedup/debounce); las pantallas de juego no
+         * tocan aqui — al entrar en partida llama setServer() el
+         * modulo de juego (14-discord.js). */
+        if (CCAW.discord) { CCAW.discord.onScreen(id); }
         /* Wakeup del servicio de cuentas al abrir la interfaz de login:
          * arranca la cadena de reintentos de 30 s mientras el usuario
          * escribe su código (el servicio gratuito puede tardar en

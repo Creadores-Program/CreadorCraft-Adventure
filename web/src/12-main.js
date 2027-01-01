@@ -14,6 +14,10 @@
                 CCAW.theme.init(val);
                 CCAW.audio.initUnlock();
                 CCAW.ui.init();
+                /* Rich Presence de Discord (no-op sin wrapper). */
+                if (CCAW.discord && typeof CCAW.discord.init === 'function') {
+                    CCAW.discord.init();
+                }
             });
         });
     }

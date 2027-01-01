@@ -130,5 +130,11 @@
   "settings.net.authOnline": "On-line",
   "settings.net.authRetrying": "Tentando novamente (a cada 30 s)…",
   "settings.about.donatePaypal": "Doar pelo PayPal",
-  "settings.net.platform": "Plataforma detectada"
+  "settings.net.platform": "Plataforma detectada",
+  "rpc.menus.details": "Nos menus",
+  "rpc.official.details": "No servidor oficial",
+  "rpc.custom.details": "Num servidor da comunidade",
+  "rpc.text.players": "%s jogadores",
+  "rpc.text.default": "Aventura sandbox medieval 2D",
+  "rpc.invite": "Jogar!"
 }

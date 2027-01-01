@@ -189,7 +189,11 @@
             gotLevel: false,
             gotAssets: false,
             doneSent: false,
-            ticket: null
+            ticket: null,
+            /* Rich Presence: ¿es el servidor oficial? (configura el
+             * estado 2 frente al 3 en 14-discord.js). */
+            isOfficial: !!(CCAW.config && CCAW.config.officialServerUrl &&
+                           addr === CCAW.config.officialServerUrl)
         };
         CCAW.ui.show('screen-gameload');
         this._setStage(1);
@@ -359,6 +363,12 @@
             }
             self.inGame = true;
             CCAW.ui.show('screen-game');
+            /* Rich Presence: estado 2 (oficial) o 3 (comunidad) con
+             * nombre/direccion; no-op seguro sin puente. */
+            if (CCAW.discord) {
+                CCAW.discord.setServer(session.isOfficial,
+                                        session.name, session.addr);
+            }
             /* Reproduce todo lo que llegó antes del arranque. */
             if (session.preBuffer) {
                 var i;
