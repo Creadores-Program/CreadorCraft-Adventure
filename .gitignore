@@ -11,3 +11,5 @@ Android/local.properties
 # El keystore de firma real vive en los secrets del CI
 # (CREADORCRAFTKEYAPPB); el archivo decodificado nunca se commitea.
 Android/app/CreadorCraft.keystore
+
+java/target/*
