@@ -3,7 +3,9 @@ package org.CreadoresProgram.CreadorCraftAdv;
 import android.app.Activity;
 import android.content.ComponentCallbacks2;
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.media.AudioManager;
+import android.media.MediaPlayer;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
@@ -31,6 +33,17 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private WebView webView;
     private boolean fullscreenActive = false;
+    /* Puente de audio NATIVO expuesto a JS como window.ccaNativeAudio.
+     * El WebView de Android < 5 tiene ROTO el pipeline de medios HTML5
+     * (<audio> y <video>: play() no suena y no lanza error), asi que el
+     * sonido de la web se reproduce con MediaPlayer de Android, que
+     * funciona desde API 1 y decodifica OGG/Vorbis de serie. Los .ogg
+     * se leen de los assets del APK: el streaming remoto tambien falla
+     * en Android < 4.3 (su pila HTTP no soporta SNI, que GitHub Pages
+     * exige), asi que local es la unica ruta fiable en esos equipos.
+     * Metodos synchronized: JS llama desde el hilo del puente y el
+     * ciclo de vida desde el hilo principal. */
+    private final NativeAudio nativeAudio = new NativeAudio();
     private static final String URL_BASE = "https://creadores-program.github.io/CreadorCraft-Adventure";
     @Override
     protected void onCreate(Bundle savedInstanceState){
@@ -142,6 +155,12 @@ public class MainActivity extends Activity {
          * detección de plataforma del LoginDatapacket. */
         webSettings.setUserAgentString("Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; CreadorCraft Launcher) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Mobile Safari/537.36 CreadorCraftLauncher/1.0 (Android)");
         webView.setBackgroundColor(0x16110B);
+        /* Puente de audio nativo (window.ccaNativeAudio en JS). En API < 17
+         * addJavascriptInterface expone todos los metodos publicos por
+         * reflexion: el riesgo clasicamente explotable queda acotado porque
+         * este WebView solo carga nuestra web de confianza (el resto de URLs
+         * se bloquean en shouldOverrideUrlLoading). */
+        webView.addJavascriptInterface(nativeAudio, "ccaNativeAudio");
         String lang = java.util.Locale.getDefault().getLanguage();
         String code = (lang != null && (lang.startsWith("es") || lang.startsWith("pt") || lang.startsWith("it") || lang.startsWith("fr")))
             ? lang.substring(0, 2).toLowerCase(java.util.Locale.US)
@@ -241,6 +260,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause(){
         super.onPause();
+        nativeAudio.pauseWithActivity();
         if(this.webView != null){
             webView.pauseTimers();
             if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.HONEYCOMB){
@@ -259,6 +279,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        nativeAudio.resumeWithActivity();
         if(this.webView != null){
             webView.resumeTimers();
             if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.HONEYCOMB){
@@ -276,6 +297,7 @@ public class MainActivity extends Activity {
     }
     @Override
     protected void onDestroy() {
+        nativeAudio.destroyAll();
         if (webView != null) {
             webView.post(new Runnable(){
                 @Override
@@ -288,5 +310,136 @@ public class MainActivity extends Activity {
             });
         }
         super.onDestroy();
+    }
+
+    /* ================= Puente de audio nativo (MediaPlayer) =================
+     * API JS: hasNativeAudio() | playMusic(vol) | setMusicVolume(vol) |
+     *         stopMusic() | playClick(vol)   (vol: 0.0 - 1.0)
+     * web/src/08-audio.js los usa con preferencia sobre cualquier medio
+     * HTML5; si el puente no existe (navegador/PWA), la web sigue con
+     * su propia ruta de <audio>/<video>. */
+
+    private class NativeAudio {
+
+        private MediaPlayer musicPlayer;
+        private boolean musicWanted = false;
+        private boolean pausedByActivity = false;
+        private float musicVolume = 0.65f;
+
+        private float clampVolume(float v) {
+            if (!(v > 0f)) { return 0f; }   /* cubre NaN y negativos */
+            if (v > 1f) { return 1f; }
+            return v;
+        }
+
+        /** MediaPlayer nuevo sobre un asset del APK (local: sin red). */
+        private MediaPlayer buildFromAssets(String assetPath) throws Exception {
+            MediaPlayer mp = new MediaPlayer();
+            AssetFileDescriptor afd = getAssets().openFd(assetPath);
+            try {
+                mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            } finally {
+                try { afd.close(); } catch (Throwable ignored) {}
+            }
+            return mp;
+        }
+
+        @JavascriptInterface
+        public boolean hasNativeAudio() {
+            return true;
+        }
+
+        /** Arranca (o retoma) la musica del menu con el volumen dado.
+         *  Si ya suena, solo actualiza el volumen (sin reinicio). */
+        @JavascriptInterface
+        public synchronized void playMusic(float volume) {
+            musicVolume = clampVolume(volume);
+            musicWanted = true;
+            try {
+                if (musicPlayer == null) {
+                    musicPlayer = buildFromAssets("audio/menu.ogg");
+                    musicPlayer.setLooping(true);
+                    musicPlayer.setVolume(musicVolume, musicVolume);
+                    musicPlayer.prepare();
+                    musicPlayer.start();
+                } else {
+                    musicPlayer.setVolume(musicVolume, musicVolume);
+                    if (!musicPlayer.isPlaying()) {
+                        musicPlayer.seekTo(0);
+                        musicPlayer.start();
+                    }
+                }
+            } catch (Throwable ignored) {
+                /* Sin audio nativo: la web quedara en silencio seguro */
+                try { if (musicPlayer != null) { musicPlayer.release(); } } catch (Throwable ignored2) {}
+                musicPlayer = null;
+            }
+        }
+
+        @JavascriptInterface
+        public synchronized void setMusicVolume(float volume) {
+            musicVolume = clampVolume(volume);
+            try {
+                if (musicPlayer != null) { musicPlayer.setVolume(musicVolume, musicVolume); }
+            } catch (Throwable ignored) {}
+        }
+
+        /** Detiene y libera la musica (al entrar en juego / silencio). */
+        @JavascriptInterface
+        public synchronized void stopMusic() {
+            musicWanted = false;
+            try {
+                if (musicPlayer != null) {
+                    musicPlayer.stop();
+                    musicPlayer.release();
+                }
+            } catch (Throwable ignored) {}
+            musicPlayer = null;
+        }
+
+        /** Clic de UI corto; instancia propia que se libera al terminar
+         *  (MediaPlayer nativo mezcla musica + clic sin duck). */
+        @JavascriptInterface
+        public synchronized void playClick(float volume) {
+            float v = clampVolume(volume);
+            try {
+                MediaPlayer click = buildFromAssets("audio/click.ogg");
+                click.setVolume(v, v);
+                click.prepare();
+                click.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                    @Override
+                    public void onCompletion(MediaPlayer mp) {
+                        try { mp.release(); } catch (Throwable ignored) {}
+                    }
+                });
+                click.start();
+            } catch (Throwable ignored) {}
+        }
+
+        /* ---- Ciclo de vida (solo Java, no expuestos a JS) ---- */
+
+        void pauseWithActivity() {
+            try {
+                if (musicPlayer != null && musicPlayer.isPlaying()) {
+                    musicPlayer.pause();
+                    pausedByActivity = true;
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        void resumeWithActivity() {
+            if (!pausedByActivity) { return; }
+            pausedByActivity = false;
+            try {
+                if (musicPlayer != null && musicWanted) { musicPlayer.start(); }
+            } catch (Throwable ignored) {}
+        }
+
+        void destroyAll() {
+            try {
+                if (musicPlayer != null) { musicPlayer.release(); }
+            } catch (Throwable ignored) {}
+            musicPlayer = null;
+        }
     }
 }
