@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ComponentCallbacks2;
 import android.os.Bundle;
 import android.os.Build;
+import android.net.http.SslError;
 import android.webkit.ClientCertRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -53,6 +54,60 @@ public class MainActivity extends Activity {
         webSettings.setLoadWithOverviewMode(true);
         webSettings.setSaveFormData(true);
         webView.setInitialScale(0);
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebViewClient(new WebViewClient(){
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request){
+                return handleUrlLoading(view, request.getUrl().toString());
+            }
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url){
+                return handleUrlLoading(view, url);
+            }
+            private boolean handleUrlLoading(WebView view, String url){
+                if(url == null || url.startsWith("https://creadores-program.github.io/CreadorCraft-Adventure")){
+                    return false;
+                }
+                return true;
+            }
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                handler.proceed();
+            }
+            @Override
+            public void onReceivedClientCertRequest(WebView view, final ClientCertRequest request) {
+                SslUtils.ClientCredentials credentials = SslUtils.getClientCredentialsFromProvider(request.getHost(), request.getPort());
+                if (credentials != null) {
+                    request.proceed(credentials.privateKey, credentials.certificateChain);
+                    return;
+                }
+                KeyChain.choosePrivateKeyAlias(
+                    MainActivity.this,
+                    new KeyChainAliasCallback() {
+                        @Override
+                        public void alias(String alias) {
+                            if (alias == null) {
+                                request.cancel();
+                                return;
+                            }
+                            try {
+                                PrivateKey privateKey = KeyChain.getPrivateKey(MainActivity.this, alias);
+                                X509Certificate[] chain = KeyChain.getCertificateChain(MainActivity.this, alias);
+                                request.proceed(privateKey, chain);
+                            } catch (Exception e) {
+                                request.cancel();
+                            }
+                        }
+                    },
+                    request.getKeyTypes(),
+                    request.getPrincipals(),
+                    request.getHost(),
+                    request.getPort(),
+                    null
+                );
+            }
+        });
         webSettings.setUserAgentString("Mozilla/5.0 (Linux; Android 13; CreadorCraft Launcher) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Mobile Safari/537.36 CreadorCraftLauncher/1.0 (Android)");
         webView.setBackgroundColor(0x16110B);
         //loadUrl
