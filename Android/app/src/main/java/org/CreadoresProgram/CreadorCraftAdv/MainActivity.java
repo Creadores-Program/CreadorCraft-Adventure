@@ -29,6 +29,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private WebView webView;
+    private boolean fullscreenActive = false;
     private static final String URL_BASE = "https://creadores-program.github.io/CreadorCraft-Adventure";
     @Override
     protected void onCreate(Bundle savedInstanceState){
@@ -42,8 +43,17 @@ public class MainActivity extends Activity {
         webSettings.setDatabaseEnabled(true);
         if(Build.VERSION.SDK_INT <= Build.VERSION_CODES.JELLY_BEAN_MR2){
             webSettings.setDatabasePath(getApplicationContext().getDir("LocalStorageOld", Context.MODE_PRIVATE).getPath());
-            webSettings.setAppCachePath(getApplicationContext().getDir("cache", Context.MODE_PRIVATE).getPath());
-            webSettings.setAppCacheEnabled(true);
+            /* setAppCachePath/setAppCacheEnabled se eliminaron del SDK
+             * de compilacion (API 37); en dispositivos antiguos siguen
+             * existiendo, asi que se invocan por reflexion dentro de la
+             * propia guarda SDK_INT <= JELLY_BEAN_MR2. */
+            try {
+                String cachePath = getApplicationContext().getDir("cache", Context.MODE_PRIVATE).getPath();
+                WebSettings.class.getMethod("setAppCachePath", String.class)
+                    .invoke(webSettings, cachePath);
+                WebSettings.class.getMethod("setAppCacheEnabled", Boolean.TYPE)
+                    .invoke(webSettings, Boolean.TRUE);
+            } catch (Throwable ignored) {}
             webView.setDrawingCacheEnabled(false);
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.HONEYCOMB) {

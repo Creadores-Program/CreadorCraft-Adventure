@@ -6,22 +6,37 @@
 #                  en 5 idiomas, verificación ES3, minificación, pruebas
 #                  de paridad del protocolo y despliegue a GitHub Pages
 #                  con peaceiris/actions-gh-pages (web/dist + /debug).
+# Job buildapk:    compila el APK del cliente nativo Android (Android/,
+#                  WebView de la web publicada en Pages): assembleDebug
+#                  en push/PR, assembleRelease firmado en releases
+#                  (o simulado con workflow_dispatch), sube el APK como
+#                  artefacto, lo adjunta a la release de GitHub y avisa
+#                  al repo de F-Droid (Creadores-Program/CreaProFDR).
 name: Build
 
 on:
   push:
     branches: [ main ]
     paths:
+      - 'Android/**'
       - 'RetroDualJS/**'
       - 'web/**'
       - '.github/workflows/Build.yml'
   pull_request:
     branches: [ main ]
     paths:
+      - 'Android/**'
       - 'RetroDualJS/**'
       - 'web/**'
       - '.github/workflows/Build.yml'
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      simulate_release:
+        description: '¿Simular un evento de release? (compila el APK release sin publicarlo)'
+        type: boolean
+        default: false
 
 # Permisos mínimos para el despliegue a GitHub Pages.
 permissions:
@@ -155,3 +170,87 @@ jobs:
           # Repositorio con objetos SHA-256: el git interno de la action
           # debe iniciarse en el mismo formato que el remoto.
           GIT_DEFAULT_HASH: sha256
+
+  buildapk:
+    name: Build APK (Android)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # AGP 9.5.x exige JDK 17 y Gradle >= 9.6.0. Se fija la versión
+      # de Gradle para no depender de cuál sea la última distribución
+      # que instale setup-gradle.
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.6.0'
+
+      # Keystore de firma: CREADORCRAFTKEYAPPB es el .keystore en
+      # base64. app/build.gradle lo espera en CreadorCraft.keystore
+      # (file() resuelve relativo al módulo Android/app).
+      - name: Set Key
+        run: echo "${{ secrets.CREADORCRAFTKEYAPPB }}" | base64 -d > Android/app/CreadorCraft.keystore
+
+      # Los secrets NO están disponibles en PRs de forks: el keystore
+      # quedaría vacío. Se detecta y se omite la compilación con un
+      # aviso (el resto del CI sigue verde).
+      - name: Check Key availability
+        id: key
+        run: |
+          if [ -s Android/app/CreadorCraft.keystore ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Keystore no disponible (secret ausente o PR de fork); se omite la compilación del APK."
+          fi
+
+      - name: Build App
+        if: steps.key.outputs.ok == 'true'
+        env:
+          CREADORCRAFTKEYCONTREAPP: ${{ secrets.CREADORCRAFTKEYCONTREAPP }}
+        working-directory: Android
+        run: |
+          if [ "${{ github.event_name }}" = "release" ] || [ "${{ inputs.simulate_release }}" = "true" ]; then
+            gradle :app:assembleRelease --no-daemon
+          else
+            gradle :app:assembleDebug --no-daemon
+          fi
+
+      - name: Upload APK artifact
+        if: steps.key.outputs.ok == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ (github.event_name == 'release' || inputs.simulate_release) && 'CreadorCraftAdventure-Release' || 'CreadorCraftAdventure-Debug' }}
+          path: ${{ (github.event_name == 'release' || inputs.simulate_release) && 'Android/app/build/outputs/apk/release/*.apk' || 'Android/app/build/outputs/apk/debug/*.apk' }}
+          if-no-files-found: error
+          retention-days: 90
+
+      # Adjunta el APK firmado a la release de GitHub que disparó este
+      # workflow (solo en releases reales; la simulación solo lo sube
+      # como artefacto).
+      - name: Attach APK to GitHub Release
+        if: github.event_name == 'release' && steps.key.outputs.ok == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: Android/app/build/outputs/apk/release/*.apk
+
+      # Aviso al repo de F-Droid (CreaProFDR) para que actualice el
+      # índice de la app. FDROID_SYNC es un PAT con permisos de
+      # repository-dispatch sobre ese repositorio (el GITHUB_TOKEN de
+      # este repo no puede despachar eventos a otro repositorio).
+      - name: Sync FDroid Repo
+        if: github.event_name == 'release' && steps.key.outputs.ok == 'true'
+        uses: peter-evans/repository-dispatch@v4
+        with:
+          token: ${{ secrets.FDROID_SYNC }}
+          repository: Creadores-Program/CreaProFDR
+          event-type: app_updated
+          client-payload: '{"app_name": "${{ github.event.repository.name }}"}'

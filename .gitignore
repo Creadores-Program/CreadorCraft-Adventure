@@ -2,3 +2,12 @@ node_modules/
 *.patch
 RetroDualJS/dist/
 web/dist/
+
+# Android (generados por Gradle en builds locales; nunca se commitean)
+Android/.gradle/
+Android/build/
+Android/app/build/
+Android/local.properties
+# El keystore de firma real vive en los secrets del CI
+# (CREADORCRAFTKEYAPPB); el archivo decodificado nunca se commitea.
+Android/app/CreadorCraft.keystore

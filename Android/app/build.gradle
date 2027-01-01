@@ -7,11 +7,14 @@ dependencies {
 
 android {
     namespace 'org.CreadoresProgram.CreadorCraftAdv'
-    compileSdkVersion 37
+    /* AGP 9.x usa el DSL nuevo: compileSdk/minSdk/targetSdk
+     * (las formas compileSdkVersion/minSdkVersion ya no forman parte
+     * de las interfaces publicas del DSL de AGP 9). */
+    compileSdk 37
 
     defaultConfig {
-        minSdkVersion 9
-        targetSdkVersion 37
+        minSdk 9
+        targetSdk 37
         versionCode 1
         versionName "1.0.0-beta"
     }
