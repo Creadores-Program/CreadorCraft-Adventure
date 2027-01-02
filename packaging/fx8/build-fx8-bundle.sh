@@ -30,6 +30,16 @@ TAG="$2"
 OUT="$3"
 MAX_BYTES="${CCAFX8_MAX_BYTES:-104857600}"   # 100 MB de techo de control
 
+# NORMALIZAR OUT a ruta ABSOLUTA antes de tocar nada: el zip final corre
+# desde el directorio temporal de trabajo, y con la ruta relativa que usa
+# el workflow ("dist/fx8/<tag>.zip") la resolvia DENTRO del temporal,
+# que no existe -> "zip error: Could not create output file" (fallaban
+# los 7 jobs de package-fx8). En las pruebas locales siempre fueron
+# rutas absolutas y el bug quedo invisible.
+OUT_DIR="$(dirname "$OUT")"
+mkdir -p "$OUT_DIR"
+OUT="$(cd "$OUT_DIR" && pwd)/$(basename "$OUT")"
+
 BASE="https://cdn.azul.com/zulu/bin/"
 
 # Fuentes candidatas: dos builds x {JRE, JDK}. La extraccion localiza
@@ -54,7 +64,7 @@ fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/x" "$WORK/$TAG/natives" "$(dirname "$OUT")"
+mkdir -p "$WORK/x" "$WORK/$TAG/natives"
 
 FETCHED=""
 for attempt in 1 2; do

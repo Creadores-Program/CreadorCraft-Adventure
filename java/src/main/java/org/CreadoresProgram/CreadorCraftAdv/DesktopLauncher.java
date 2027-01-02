@@ -655,6 +655,15 @@ public final class DesktopLauncher {
      * (contenedores extra que el juego no usa). El resto (glass, prism,
      * decora, fuentes, iio, WebKit, media/gstreamer-lite) se conserva.
      */
+    /**
+     * Copia SOLO los nativos de JavaFX (el mismo recorte que el job
+     * package-fx8 del CI): glass, prism, decora, fuentes, iio, tk,
+     * WebKit, media (jfxmedia + gstreamer-lite + fxplugins). Los
+     * avplugin/ffmpeg (contenedores extra que el juego no usa) y los
+     * nativos del PROPIO JRE (libjvm, libjava, libawt, libattach...)
+     * se quedan fuera: el JVM que ejecuta el juego ya trae los suyos,
+     * y eran ~35 MB de lastre en el ensamblado local.
+     */
     private static void copyFxNatives(File fromDir, File toDir, Platform platform) {
         File[] children = fromDir.listFiles();
         if (children == null) {
@@ -667,8 +676,13 @@ public final class DesktopLauncher {
                 continue;
             }
             String lower = name.toLowerCase(Locale.ROOT);
-            if (lower.contains("avplugin") || lower.contains("ffmpeg")) {
-                continue;
+            boolean isFxNative =
+                    lower.contains("glass") || lower.contains("prism")
+                    || lower.contains("decora") || lower.contains("javafx")
+                    || lower.contains("jfx") || lower.contains("gstream")
+                    || lower.contains("fxplugins");
+            if (!isFxNative) {
+                continue; /* nativos del JRE (jvm/java/awt/...) o extras */
             }
             try {
                 java.nio.file.Files.copy(child.toPath(),
@@ -678,6 +692,47 @@ public final class DesktopLauncher {
                 /* un nativo que no se pueda copiar no debe tumbar el
                  * bundle; isValidFxBundle exige los criticos */
             }
+        }
+        /* Limpieza de simbolos de depuracion OPORTUNISTA (como el CI):
+         * el libjfxwebkit de Azul trae debug_info (148 MB -> ~116 MB).
+         * Solo si el comando strip existe (Linux/macOS suelen tenerlo;
+         * en Windows no y se conserva tal cual, que funciona igual). */
+        if (stripAvailable()) {
+            File[] copied = toDir.listFiles();
+            if (copied != null) {
+                for (File f : copied) {
+                    runStripQuietly(f);
+                }
+            }
+        }
+    }
+
+    private static volatile Boolean stripCache;
+
+    /** ¿El comando strip esta en el PATH? (se sondea una sola vez) */
+    private static boolean stripAvailable() {
+        Boolean cached = stripCache;
+        if (cached != null) {
+            return cached.booleanValue();
+        }
+        boolean available = false;
+        try {
+            Process p = new ProcessBuilder("strip", "--version")
+                    .redirectErrorStream(true).start();
+            available = p.waitFor() == 0;
+        } catch (Throwable ignored) {
+            available = false;
+        }
+        stripCache = Boolean.valueOf(available);
+        return available;
+    }
+
+    /** strip --strip-unneeded sobre un nativo; cualquier fallo se ignora. */
+    private static void runStripQuietly(File file) {
+        try {
+            new ProcessBuilder("strip", "--strip-unneeded", file.getAbsolutePath())
+                    .redirectErrorStream(true).start().waitFor();
+        } catch (Throwable ignored) {
         }
     }
 
@@ -833,6 +888,7 @@ public final class DesktopLauncher {
                     continue;
                 }
                 writeMarker(target);
+                pruneRuntimeExtras(target);
                 if (locateJavaBinary(target) != null) {
                     return target;
                 }
@@ -943,6 +999,7 @@ public final class DesktopLauncher {
                     continue;
                 }
                 writeMarker(target);
+                pruneRuntimeExtras(target);
                 deleteRecursively(staging);
                 deleteRecursively(archive);
                 if (locateJavaBinary(target) != null && hasEmbeddedJfxrt(target)) {
@@ -1450,6 +1507,61 @@ public final class DesktopLauncher {
             return target.isDirectory();
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /**
+     * "Java limpio": poda de un runtime recien instalado (Temurin o Zulu
+     * FX) — demos, ejemplos, paginas man, src.zip del JDK y los
+     * README/.md del tope. Los archivos LEGALES se conservan
+     * (LICENSE, COPYRIGHT, NOTICE, THIRD_PARTY*): el juego respeta las
+     * licencias y ocupa poco. Nunca toca bin/ ni lib/ del runtime.
+     */
+    private static void pruneRuntimeExtras(File home) {
+        if (home == null || !home.isDirectory()) {
+            return;
+        }
+        try {
+            pruneOneLevel(home);
+            File jre = new File(home, "jre");
+            if (jre.isDirectory()) {
+                pruneOneLevel(jre);
+            }
+        } catch (Throwable ignored) {
+            /* la poda es best-effort: si algo falla, el runtime queda
+             * con sus extras y funciona exactamente igual */
+        }
+    }
+
+    private static void pruneOneLevel(File dir) {
+        File[] children = dir.listFiles();
+        if (children == null) {
+            return;
+        }
+        for (File child : children) {
+            String lower = child.getName().toLowerCase(Locale.ROOT);
+            if (child.isDirectory()) {
+                if (lower.equals("demo") || lower.equals("demos")
+                        || lower.equals("sample") || lower.equals("samples")
+                        || lower.equals("man") || lower.equals("man_pages")) {
+                    deleteRecursively(child);
+                }
+                continue;
+            }
+            /* src.zip solo existe en JDKs; los JRE ya vienen limpios. */
+            if (lower.equals("src.zip")) {
+                deleteRecursively(child);
+                continue;
+            }
+            /* README y .md del tope; NUNCA licencias/avisos. */
+            boolean legalish = lower.startsWith("license")
+                    || lower.startsWith("copyright")
+                    || lower.startsWith("notice")
+                    || lower.startsWith("third_party");
+            if (!legalish && (lower.endsWith(".md")
+                    || lower.startsWith("readme") || lower.equals("authors"))) {
+                deleteRecursively(child);
+            }
         }
     }
 
