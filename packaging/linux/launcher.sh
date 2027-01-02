@@ -6,10 +6,12 @@
 #   1. CREADORCRAFT_JAVA (si esta definido y es Java >= 8)
 #   2. CREADORCRAFT_JAVAFX_HOME o cache ~/.creadorcraft/javafx-8/jdk
 #   3. java del sistema (>= 8)
-#   4. descarga de Zulu FX 8 JRE (con JavaFX) para SO/arquitectura actual
+#   4. descarga de un JRE 8 LIGERO (~40-45 MB, Temurin de Adoptium o Zulu
+#      JRE plano, SIN JavaFX) para SO/arquitectura actual
 #   5. navegador del sistema con la web oficial (fallo silencioso)
-# El JAR usa DesktopLauncher, que a su vez detecta/descarga JavaFX 8 si el
-# Java encontrado no lo trae.
+# El JAR usa DesktopLauncher: si el Java no trae JavaFX, descarga SOLO el
+# paquete FX de CreadorCraft (ccafx8-<plataforma>.zip, ~55 MB) y relanza
+# con jfxrt.jar externo — el esquema Temurin 8 + JavaFX externo del CI.
 
 set -u
 
@@ -50,6 +52,10 @@ fi
 
 CACHE_DIR="${CREADORCRAFT_JAVAFX_CACHE:-$HOME/.creadorcraft/javafx-8}"
 JDK_DIR="${CREADORCRAFT_JAVAFX_HOME:-$CACHE_DIR/jdk}"
+# Cache del JRE 8 ligero (sin JavaFX): la MISMA que usa DesktopLauncher
+# (~/.creadorcraft/jre8/jre), para no descargarlo dos veces.
+JRE8_CACHE="${CREADORCRAFT_JRE8_HOME:-$HOME/.creadorcraft/jre8}"
+JRE8_DIR="$JRE8_CACHE/jre"
 
 is_java8plus() {
     [ -n "${1:-}" ] && [ -x "$1" ] || return 1
@@ -67,7 +73,9 @@ find_cached_java() {
         "$JDK_DIR/bin/java" \
         "$JDK_DIR/jre/bin/java" \
         "$JDK_DIR/Contents/Home/bin/java" \
-        "$JDK_DIR/Contents/Home/jre/bin/java"; do
+        "$JDK_DIR/Contents/Home/jre/bin/java" \
+        "$JRE8_DIR/bin/java" \
+        "$JRE8_DIR/jre/bin/java"; do
         if is_java8plus "$cand"; then
             printf '%s\n' "$cand"
             return 0
@@ -115,12 +123,29 @@ platform_suffix() {
     esac
 }
 
+# Token os/arch de la API de Adoptium para el JRE Temurin 8, vacio donde
+# Temurin no publica Java 8 (macOS y Linux x86: alli manda el Zulu plano).
+adoptium_suffix() {
+    os=$(uname -s 2>/dev/null)
+    arch=$(uname -m 2>/dev/null)
+    case "$os" in
+        Linux)
+            case "$arch" in
+                x86_64|amd64) echo "linux/x64" ;;
+                aarch64|arm64) echo "linux/aarch64" ;;
+                *) return 1 ;;
+            esac
+            ;;
+        *) return 1 ;;
+    esac
+}
+
 download_jre() {
     suffix=$(platform_suffix) || return 1
-    mkdir -p "$CACHE_DIR" 2>/dev/null || return 1
+    mkdir -p "$JRE8_CACHE" 2>/dev/null || return 1
 
     # Bloqueo simple entre instancias concurrentes.
-    lock="$CACHE_DIR/.lock"
+    lock="$JRE8_CACHE/.lock"
     tries=0
     while ! mkdir "$lock" 2>/dev/null; do
         if find_cached_java >/dev/null 2>&1; then
@@ -134,13 +159,16 @@ download_jre() {
     done
 
     rc=1
-    staging="$CACHE_DIR/.staging-$$"
-    archive="$CACHE_DIR/.download-$$.tar.gz"
+    staging="$JRE8_CACHE/.staging-$$"
+    archive="$JRE8_CACHE/.download-$$.tar.gz"
     if find_cached_java >/dev/null 2>&1; then
         rc=0
     else
+        # JRE 8 LIGERO sin JavaFX (el paquete FX lo resuelve el propio
+        # JAR): Temurin via Adoptium donde existe, Zulu JRE plano como
+        # respaldo (y via unica en macOS y Linux x86). ~40-45 MB.
         base="https://cdn.azul.com/zulu/bin/"
-        urls="${CREADORCRAFT_JAVAFX_URLS:-}"
+        urls="${CREADORCRAFT_JRE8_URLS:-}"
         if [ -n "$urls" ]; then
             old_ifs=$IFS
             IFS=','
@@ -148,9 +176,16 @@ download_jre() {
             set -- $urls
             IFS=$old_ifs
         else
-            set -- \
-                "${base}zulu8.98.0.201-ca-fx-jre8.0.514-${suffix}" \
-                "${base}zulu8.94.0.17-ca-fx-jre8.0.492-${suffix}"
+            if adoptium_token=$(adoptium_suffix); then
+                set -- \
+                    "https://api.adoptium.net/v3/binary/latest/8/ga/${adoptium_token}/jre/hotspot/normal/eclipse" \
+                    "${base}zulu8.98.0.201-ca-jre8.0.514-${suffix}" \
+                    "${base}zulu8.94.0.17-ca-jre8.0.492-${suffix}"
+            else
+                set -- \
+                    "${base}zulu8.98.0.201-ca-jre8.0.514-${suffix}" \
+                    "${base}zulu8.94.0.17-ca-jre8.0.492-${suffix}"
+            fi
         fi
         for url in "$@"; do
             [ -n "$url" ] || continue
@@ -160,7 +195,7 @@ download_jre() {
                 rm -rf "$staging" "$archive"
                 continue
             fi
-            # Tamano minimo razonable (un JRE FX 8 ronda 70-90 MB).
+            # Tamano minimo razonable (un JRE 8 ronda 40-50 MB).
             size=$(wc -c < "$archive" 2>/dev/null | tr -d ' ')
             if [ -z "$size" ] || [ "$size" -lt 1000000 ]; then
                 rm -rf "$staging" "$archive"
@@ -176,11 +211,14 @@ download_jre() {
                 continue
             fi
             java_home=$(dirname -- "$(dirname -- "$java_bin")")
-            rm -rf "$JDK_DIR"
-            if mv "$java_home" "$JDK_DIR" 2>/dev/null; then
-                chmod +x "$JDK_DIR"/bin/* 2>/dev/null || true
-                chmod +x "$JDK_DIR"/jre/bin/* 2>/dev/null || true
-                printf 'ok\n' > "$JDK_DIR/.ready" 2>/dev/null || true
+            # El JRE ligero (sin FX) va a SU cache (jre8), no a la legada
+            # de Zulu FX: DesktopLauncher distingue una de otra.
+            mkdir -p "$JRE8_CACHE" 2>/dev/null || true
+            rm -rf "$JRE8_DIR"
+            if mv "$java_home" "$JRE8_DIR" 2>/dev/null; then
+                chmod +x "$JRE8_DIR"/bin/* 2>/dev/null || true
+                chmod +x "$JRE8_DIR"/jre/bin/* 2>/dev/null || true
+                printf 'ok\n' > "$JRE8_DIR/.ready" 2>/dev/null || true
                 if find_cached_java >/dev/null 2>&1; then
                     rc=0
                     rm -rf "$staging" "$archive"

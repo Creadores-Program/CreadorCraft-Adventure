@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Construye un paquete "ccafx8-<plataforma>": el runtime JavaFX 8 EXTERNO
+# del juego (jfxrt.jar + nativos recortados), extraido del Zulu FX 8 JRE.
+#
+# El launcher de escritorio lo descarga de la release (URL estable
+# releases/latest/download/ccafx8-<tag>.zip) y lo usa con el Java 8 que
+# ya exista en el sistema (o con un JRE Temurin 8 de ~42 MB): la primera
+# ejecucion ya no baja un "Java 8 completo" con JavaFX (~106 MB) salvo
+# como ultimo recurso.
+#
+# Recorte: SOLO lo que usa CreadorCraft Adventure — glass (gtk3, sin
+# gtk2), prism (es2+sw), decora, fuentes, iio, WebKit (jfxwebkit) y
+# media (jfxmedia + gstreamer-lite + fxplugins; los avplugin-* son para
+# contenedores extra via ffmpeg del sistema y el juego solo reproduce
+# MP3, que gstreamer-lite decodifica solo). Los ELF se limpian de
+# simbolos de depuracion (jfxwebkit pasa de 148 MB a 116 MB sin
+# debug_info).
+#
+# Uso: build-fx8-bundle.sh <sufijo-zulu> <tag> <salida.zip>
+#   p.ej.: build-fx8-bundle.sh linux_x64.tar.gz ccafx8-linux-x64 out.zip
+set -euo pipefail
+
+if [ "$#" -lt 3 ]; then
+    echo "Uso: $0 <sufijo-zulu> <tag> <salida.zip>" >&2
+    exit 1
+fi
+
+SUFFIX="$1"
+TAG="$2"
+OUT="$3"
+MAX_BYTES="${CCAFX8_MAX_BYTES:-104857600}"   # 100 MB de techo de control
+
+BASE="https://cdn.azul.com/zulu/bin/"
+ARCHIVE_URL="${CCAFX8_SOURCE_URL:-$BASE/zulu8.98.0.201-ca-fx-jre8.0.514-$SUFFIX}"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/x" "$WORK/$TAG/natives" "$(dirname "$OUT")"
+
+case "$SUFFIX" in
+    win_*.zip)
+        curl -fsSL --retry 3 -o "$WORK/src.zip" "$ARCHIVE_URL"
+        unzip -q "$WORK/src.zip" -d "$WORK/x"
+        ;;
+    *)
+        curl -fsSL --retry 3 -o "$WORK/src.tar.gz" "$ARCHIVE_URL"
+        tar -xzf "$WORK/src.tar.gz" -C "$WORK/x"
+        ;;
+esac
+
+# jfxrt.jar y el directorio de nativos (se localizan por contenido: la
+# disposition exacta varia entre JRE/JDK y plataformas).
+JFXRT="$(find "$WORK/x" -name jfxrt.jar -type f | head -n 1)"
+if [ -z "$JFXRT" ]; then
+    echo "ERROR: jfxrt.jar no encontrado en el artefacto Zulu" >&2
+    exit 1
+fi
+cp "$JFXRT" "$WORK/$TAG/jfxrt.jar"
+
+GLASS="$(find "$WORK/x" \( -name 'libglass.so' -o -name 'glass.dll' -o -name 'libglass.dylib' \) -type f | head -n 1)"
+if [ -z "$GLASS" ]; then
+    echo "ERROR: nativos glass no encontrados en el artefacto Zulu" >&2
+    exit 1
+fi
+NATDIR="$(dirname "$GLASS")"
+
+# Copia del set recortado (patrones tolerantes: lo que falte, se omite).
+case "$SUFFIX" in
+    win_*.zip)
+        for pat in glass.dll prism_*.dll decora*.dll javafx_*.dll \
+                   jfxmedia.dll jfxwebkit.dll gstream-lite.dll fxplugins.dll; do
+            for f in "$NATDIR"/$pat; do
+                [ -f "$f" ] && cp "$f" "$WORK/$TAG/natives/" || true
+            done
+        done
+        ;;
+    macosx_*)
+        for pat in libglass.dylib libprism_*.dylib libdecora*.dylib \
+                   libjavafx_*.dylib libjfxmedia.dylib libjfxwebkit.dylib \
+                   libgstreamer-lite.dylib libfxplugins.dylib; do
+            for f in "$NATDIR"/$pat; do
+                [ -f "$f" ] && cp "$f" "$WORK/$TAG/natives/" || true
+            done
+        done
+        ;;
+    *)
+        for pat in libglass.so libglassgtk3.so libprism_*.so libdecora*.so \
+                   libjavafx_*.so libjfxmedia.so libjfxwebkit.so \
+                   libgstreamer-lite.so libfxplugins.so; do
+            for f in "$NATDIR"/$pat; do
+                [ -f "$f" ] && cp "$f" "$WORK/$TAG/natives/" || true
+            done
+        done
+        ;;
+esac
+
+NATIVES=$(ls "$WORK/$TAG/natives" | wc -l)
+if [ "$NATIVES" -lt 8 ]; then
+    echo "ERROR: recorte sospechoso ($NATIVES nativos < 8)" >&2
+    exit 1
+fi
+
+# Limpieza de simbolos de depuracion SOLO en ELF (Linux). En Mach-O/PE
+# el strip del runner no aplica y se conservan tal cual (funcional).
+if command -v strip >/dev/null 2>&1; then
+    for f in "$WORK/$TAG/natives"/*.so; do
+        [ -f "$f" ] && strip --strip-unneeded "$f" 2>/dev/null || true
+    done
+fi
+
+# Verificaciones de contenido antes de empaquetar.
+test -f "$WORK/$TAG/jfxrt.jar"
+for critico in glass jfxwebkit; do
+    if ! ls "$WORK/$TAG/natives/" | grep -q "$critico"; then
+        echo "ERROR: nativo critico ausente: $critico" >&2
+        exit 1
+    fi
+done
+
+(cd "$WORK" && zip -qr "$OUT" "$TAG")
+
+SIZE=$(stat -c%s "$OUT")
+if [ "$SIZE" -gt "$MAX_BYTES" ]; then
+    echo "ERROR: $OUT supera $MAX_BYTES bytes" >&2
+    exit 1
+fi
+echo "FX8 bundle: $OUT ($SIZE bytes, $NATIVES nativos)"

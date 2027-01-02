@@ -17,6 +17,10 @@
 #                  (Windows 7 SP1+), .app (macOS), deb/rpm (universal), AppImage,
 #                  snap (classic) y flatpak. Suben artefactos a Actions y los
 #                  adjuntan como assets de la release de GitHub.
+# Job package-fx8: runtime JavaFX 8 EXTERNO recortado (jfxrt.jar + nativos,
+#                  ~55 MB) por plataforma: el launcher lo combina con el Java 8
+#                  del sistema o con un JRE Temurin 8 (~42 MB) — la primera
+#                  ejecucion ya no baja un "Java 8 completo" de ~106 MB.
 name: Build
 
 on:
@@ -237,6 +241,63 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: java/target/CreadorCraft-Adventure-desktop.jar
+
+  # ================= Runtime JavaFX 8 externo ("ccafx8") =================
+  # Paquete recortado de JavaFX 8 (jfxrt.jar + nativos glass gtk3/prism/
+  # WebKit/media, sin gtk2 ni avplugin, ELF sin debug_info) extraido del
+  # Zulu FX que el propio job descarga. El launcher lo trae de la URL
+  # estable releases/latest/download/ccafx8-<tag>.zip y lo combina con
+  # el Java 8 que ya exista (o con un JRE Temurin 8 de ~42 MB): la
+  # primera ejecucion ya no baja un "Java 8 completo" (~106 MB) salvo
+  # como ultimo recurso.
+  package-fx8:
+    name: Package JavaFX 8 runtime (${{ matrix.tag }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suffix: linux_x64.tar.gz,     tag: ccafx8-linux-x64 }
+          - { suffix: linux_i686.tar.gz,    tag: ccafx8-linux-x86 }
+          - { suffix: linux_aarch64.tar.gz, tag: ccafx8-linux-arm64 }
+          - { suffix: macosx_x64.tar.gz,    tag: ccafx8-macos-x64 }
+          - { suffix: macosx_aarch64.tar.gz, tag: ccafx8-macos-arm64 }
+          - { suffix: win_x64.zip,          tag: ccafx8-windows-x64 }
+          - { suffix: win_i686.zip,         tag: ccafx8-windows-x86 }
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install unzip
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends unzip
+
+      - name: Build FX 8 bundle
+        run: bash packaging/fx8/build-fx8-bundle.sh "${{ matrix.suffix }}" "${{ matrix.tag }}" "dist/fx8/${{ matrix.tag }}.zip"
+
+      - name: Verify bundle (jfxrt + WebKit, <= 100 MB)
+        run: |
+          test -f "dist/fx8/${{ matrix.tag }}.zip"
+          unzip -l "dist/fx8/${{ matrix.tag }}.zip" | grep -q "jfxrt.jar"
+          unzip -l "dist/fx8/${{ matrix.tag }}.zip" | grep -Eq "(jfxwebkit|jfxwebkit.dll)"
+          size=$(stat -c%s "dist/fx8/${{ matrix.tag }}.zip")
+          echo "bundle: $size bytes"
+          test "$size" -le 104857600
+
+      - name: Upload FX 8 bundle artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CreadorCraftAdventure-FX8-${{ matrix.tag }}
+          path: dist/fx8/${{ matrix.tag }}.zip
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach FX 8 bundle to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/fx8/${{ matrix.tag }}.zip
 
   # ================= Empaquetado de escritorio (multi-formato) =================
   # Todos los paquetes son "delgados" (sin JVM) para respetar el limite de

@@ -1,6 +1,9 @@
-# Descarga Zulu FX 8 JRE para Windows (x64 o x86) en modo silencioso.
-# Compatible con Windows PowerShell 2.0+ (Windows 7 SP1). Si la descarga o
-# la extraccion fallan, termina con codigo 1 sin mostrar errores.
+# Descarga un JRE 8 LIGERO para Windows (x64 o x86) en modo silencioso:
+# Temurin de Adoptium (~40 MB); Zulu JRE plano de respaldo. SIN JavaFX:
+# el paquete FX de CreadorCraft (ccafx8-windows-*.zip) lo descarga
+# DesktopLauncher en la primera ejecucion (jfxrt externo, como en CI).
+# Compatible con Windows PowerShell 2.0+ (Windows 7 SP1). Si la descarga
+# o la extraccion fallan, termina con codigo 1 sin mostrar errores.
 $ErrorActionPreference = 'Stop'
 try {
     $cache = Join-Path $env:LOCALAPPDATA 'CreadorCraftAdventure'
@@ -9,14 +12,19 @@ try {
 
     # Compatible con PowerShell 2.0 / .NET 3.5 (sin Is64BitOperatingSystem).
     $arch = 'win_i686'
-    if ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'AMD64') { $arch = 'win_x64' }
+    $adoptium = 'windows/x86'
+    if ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'AMD64') {
+        $arch = 'win_x64'
+        $adoptium = 'windows/x64'
+    }
 
     $urls = @(
-        "https://cdn.azul.com/zulu/bin/zulu8.98.0.201-ca-fx-jre8.0.514-$arch.zip",
-        "https://cdn.azul.com/zulu/bin/zulu8.94.0.17-ca-fx-jre8.0.492-$arch.zip"
+        "https://api.adoptium.net/v3/binary/latest/8/ga/$adoptium/jre/hotspot/normal/eclipse",
+        "https://cdn.azul.com/zulu/bin/zulu8.98.0.201-ca-jre8.0.514-$arch.zip",
+        "https://cdn.azul.com/zulu/bin/zulu8.94.0.17-ca-jre8.0.492-$arch.zip"
     )
-    if ($env:CREADORCRAFT_JAVAFX_URLS) {
-        $urls = $env:CREADORCRAFT_JAVAFX_URLS.Split(',')
+    if ($env:CREADORCRAFT_JRE8_URLS) {
+        $urls = $env:CREADORCRAFT_JRE8_URLS.Split(',')
     }
 
     New-Item -ItemType Directory -Force -Path $cache | Out-Null

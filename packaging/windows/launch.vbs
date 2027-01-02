@@ -1,6 +1,8 @@
 ' Lanzador de CreadorCraft Adventure para Windows (Windows 7 SP1+).
-' Busca un Java >= 8; si no existe intenta descargar Zulu FX 8 JRE con
-' ensure-jre.ps1. Si todo falla abre la web oficial sin mostrar errores.
+' Busca un Java >= 8; si no existe intenta descargar un JRE 8 ligero
+' (Temurin de Adoptium, ~40 MB) con ensure-jre.ps1. El runtime JavaFX
+' (ccafx8) lo descarga DesktopLauncher aparte. Si todo falla abre la
+' web oficial sin mostrar errores.
 Option Explicit
 
 Const WEB_URL = "https://creadores-program.github.io/CreadorCraft-Adventure"

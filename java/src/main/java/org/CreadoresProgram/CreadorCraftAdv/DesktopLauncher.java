@@ -32,20 +32,27 @@ import java.util.zip.ZipInputStream;
  * <ol>
  *   <li>Si JavaFX (Application + WebView) ya esta en el runtime actual,
  *       arranca {@link MainActivity} por reflexion.</li>
- *   <li>Si no (p. ej. Temurin 8 sin JavaFX), busca una copia ya
- *       cacheada en {@code ~/.creadorcraft/javafx-8/} (o en
- *       {@code CREADORCRAFT_JAVAFX_HOME}). Esa copia es un JRE 8 con
- *       JavaFX (Zulu FX) y se relanza el proceso con su binario java,
- *       heredando el classpath actual.</li>
- *   <li>Si no hay copia, descarga el paquete para el SO/arquitectura
- *       actual (URLs configurables con {@code CREADORCRAFT_JAVAFX_URLS},
- *       mirrors por defecto de Azul Zulu FX; Windows x86/x64, Linux
- *       x86/x64/ARM64 y macOS x64/ARM64), verifica tamano/checksum
- *       opcional ({@code CREADORCRAFT_JAVAFX_SHA256}), extrae de forma
- *       limpia y segura, y relanza el proceso.</li>
- *   <li>Si la descarga falla (sin red, SO/arquitectura no soportados),
- *       abre la web oficial en el navegador del sistema y termina sin
- *       excepciones visibles ni hilos colgados.</li>
+ *   <li>Cache LEGADO de un Zulu FX completo (javafx-8/jdk, versiones
+ *       anteriores del juego): reusarla tal cual, sin re-descargar
+ *       nada.</li>
+ *   <li>Ruta "micro": si el Java actual ES 8 (Temurin 8, java de
+ *       sistema...), basta el PAQUETE FX de CreadorCraft
+ *       ({@code ccafx8-<plataforma>.zip}: jfxrt.jar + nativos
+ *       recortados, ~55 MB frente a ~106 MB del JRE Zulu FX completo).
+ *       Se descarga de la release (URL estable
+ *       {@code releases/latest/download/}, configurable con
+ *       {@code CREADORCRAFT_FX_URLS}) y se RELANZA EL MISMO java con el
+ *       jfxrt.jar en el classpath y los nativos via
+ *       {@code -Djava.library.path} — el mismo esquema de la accion de
+ *       CI (Temurin 8 + jfxrt externo).</li>
+ *   <li>Si el Java actual no es 8 (o no existe): JRE Temurin 8
+ *       (~42 MB, API de Adoptium; Zulu JRE plano de respaldo donde
+ *       Temurin no publica Java 8 — macOS y Linux x86) y se vuelve al
+ *       paso 3.</li>
+ *   <li>Ultimo recurso: JRE Zulu FX 8 COMPLETO (~106 MB) como siempre —
+ *       cubre redes donde la release no esta accesible pero Azul si.</li>
+ *   <li>Si todo falla, abre la web oficial en el navegador del sistema
+ *       y termina sin excepciones visibles ni hilos colgados.</li>
  * </ol>
  */
 public final class DesktopLauncher {
@@ -55,6 +62,21 @@ public final class DesktopLauncher {
 
     private static final String MAIN_CLASS =
             "org.CreadoresProgram.CreadorCraftAdv.MainActivity";
+
+    /** Clase con la que se RELANZA al verificar FX por classpath externo. */
+    private static final String SELF_CLASS =
+            DesktopLauncher.class.getName();
+
+    /** URL estable del paquete FX en las releases del repositorio. */
+    private static final String FX_BUNDLE_BASE_URL =
+            "https://github.com/Creadores-Program/CreadorCraft-Adventure/releases/latest/download/";
+
+    /**
+     * Marca de que este proceso YA fue relanzado con el paquete FX (la
+     * propiedad la fija relaunchWithFx): si FX sigue sin verse, no hay
+     * que reintentar en bucle — al navegador.
+     */
+    private static final String FX_BUNDLE_PROP = "creadorcraft.fx.bundle";
 
     private static final String JFX_APP_CLASS = "javafx.application.Application";
     private static final String JFX_WEBVIEW_CLASS = "javafx.scene.web.WebView";
@@ -77,19 +99,54 @@ public final class DesktopLauncher {
             }
         }
 
-        /* 2) Copia cacheada o configurada de un JDK 8 con JavaFX. */
-        File jdkHome = findCachedJdk();
-        if (jdkHome == null) {
-            /* 3) Descarga y extraccion limpia. */
-            jdkHome = downloadAndExtractJdk();
+        /* 2) Ya relanzamos con paquete FX y sigue sin verse: no insistir. */
+        if (System.getProperty(FX_BUNDLE_PROP) != null) {
+            openBrowserFallback();
+            return;
         }
-        if (jdkHome != null) {
-            if (relaunchWithJdk(jdkHome, args)) {
+
+        /* 3) Cache LEGADO (Zulu FX completo de versiones anteriores):
+         *    los jugadores que ya lo tienen siguen arrancando al instante. */
+        File legacy = findCachedJdk();
+        if (legacy != null && relaunchWithJdk(legacy, args)) {
+            return;
+        }
+
+        /* 4) Java 8 actual sin JavaFX (Temurin 8, java de sistema):
+         *    solo hace falta el paquete FX externo (~55 MB). */
+        if (isJava8()) {
+            File bundle = findCachedFxBundle();
+            if (bundle == null) {
+                bundle = ensureFxBundle();
+            }
+            if (bundle != null && relaunchWithFx(bundle, args)) {
+                return;
+            }
+            /* El paquete fallo (sin release accesible, sin red): probar
+             * el JRE completo de Zulu mas abajo. */
+        } else {
+            /* 5) Java moderno (o raro): hacerse con un Java 8 ligero. */
+            File jre = findCachedJre8();
+            if (jre != null && !runningOn(jre) && relaunchWithJdk(jre, args)) {
+                return; /* dentro sera java 8 -> paso 4 -> paquete FX */
+            }
+            jre = ensureTemurin8Jre();
+            if (jre != null && relaunchWithJdk(jre, args)) {
                 return;
             }
         }
 
-        /* 4) Fallback final: navegador del sistema (sin dialogo ni error). */
+        /* 6) Ultimo recurso: JRE Zulu FX 8 completo (~106 MB), como
+         *    siempre. Cubre el caso "release inaccesible pero Azul no". */
+        File jdkHome = findCachedJdk();
+        if (jdkHome == null) {
+            jdkHome = downloadAndExtractJdk();
+        }
+        if (jdkHome != null && relaunchWithJdk(jdkHome, args)) {
+            return;
+        }
+
+        /* 7) Fallback final: navegador del sistema (sin dialogo ni error). */
         openBrowserFallback();
     }
 
@@ -126,15 +183,358 @@ public final class DesktopLauncher {
         String explicit = getConfig("CREADORCRAFT_JAVAFX_HOME", "creadorcraft.javafx.home");
         if (explicit != null && !explicit.isEmpty()) {
             File home = new File(explicit);
-            if (locateJavaBinary(home) != null) {
+            if (locateJavaBinary(home) != null && hasEmbeddedJfxrt(home)) {
                 return home;
             }
         }
         File cached = new File(cacheDir(), "jdk");
+        if (new File(cached, ".ready").isFile() && locateJavaBinary(cached) != null
+                && hasEmbeddedJfxrt(cached)) {
+            return cached;
+        }
+        return null;
+    }
+
+    /**
+     * ¿El home es un Java CON JavaFX embebido (Zulu FX / Oracle 8)?
+     * La cache legada solo vale si trae su propio jfxrt.jar: relanzar
+     * MainActivity sobre un JRE sin FX (p. ej. el ligero de la ruta
+     * "micro") moriria con NoClassDefFoundError.
+     */
+    private static boolean hasEmbeddedJfxrt(File home) {
+        if (home == null) {
+            return false;
+        }
+        File[] candidates = new File[] {
+                new File(new File(new File(new File(home, "jre"), "lib"), "ext"), "jfxrt.jar"),
+                new File(new File(new File(home, "lib"), "ext"), "jfxrt.jar"),
+                new File(new File(new File(new File(new File(new File(home, "Contents"), "Home"), "jre"), "lib"), "ext"), "jfxrt.jar")
+        };
+        for (File candidate : candidates) {
+            if (candidate.isFile()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /* ================= Ruta "micro": paquete FX + Temurin 8 ================= */
+
+    /** ¿El JVM actual es Java 8? (1.8.0_x o estilos "8"). */
+    private static boolean isJava8() {
+        String v = System.getProperty("java.version", "");
+        return v.startsWith("1.8") || v.equals("8") || v.startsWith("8.0");
+    }
+
+    /** ¿Estamos YA corriendo sobre ese home? (evita relanzamientos en bucle). */
+    private static boolean runningOn(File home) {
+        if (home == null) {
+            return false;
+        }
+        try {
+            File current = new File(System.getProperty("java.home", ""));
+            return current.getCanonicalPath().equals(home.getCanonicalPath());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Raiz de los paquetes FX (~/.creadorcraft/fx8 por defecto). */
+    private static File fxCacheDir() {
+        String override = getConfig("CREADORCRAFT_FX_HOME", "creadorcraft.fx.home");
+        if (override != null && !override.isEmpty()) {
+            return new File(override);
+        }
+        return new File(new File(System.getProperty("user.home", "."), ".creadorcraft"), "fx8");
+    }
+
+    /** Directorio del paquete FX ya instalado y VERIFICADO, o null. */
+    private static File findCachedFxBundle() {
+        Platform platform = Platform.detect();
+        if (platform == null) {
+            return null;
+        }
+        String explicit = getConfig("CREADORCRAFT_FX_HOME", "creadorcraft.fx.home");
+        File dir = (explicit != null && !explicit.isEmpty())
+                ? new File(explicit)
+                : new File(fxCacheDir(), platform.bundleTag());
+        if (isValidFxBundle(dir)) {
+            return dir;
+        }
+        return null;
+    }
+
+    /** Un paquete FX valido tiene jfxrt.jar y nativos (con .ready). */
+    private static boolean isValidFxBundle(File dir) {
+        if (dir == null || !new File(dir, ".ready").isFile()) {
+            return false;
+        }
+        if (!new File(dir, "jfxrt.jar").isFile()) {
+            return false;
+        }
+        File natives = new File(dir, "natives");
+        return natives.isDirectory() && natives.listFiles() != null
+                && natives.listFiles().length > 0;
+    }
+
+    /** URLs del paquete FX: override CREADORCRAFT_FX_URLS o la release. */
+    private static List<String> fxBundleUrls(Platform platform) {
+        List<String> urls = new ArrayList<String>();
+        String override = getConfig("CREADORCRAFT_FX_URLS", "creadorcraft.fx.urls");
+        if (override != null) {
+            for (String part : override.split(",")) {
+                String u = part.trim();
+                if (!u.isEmpty()) {
+                    urls.add(u);
+                }
+            }
+        }
+        if (!urls.isEmpty()) {
+            return urls;
+        }
+        urls.add(FX_BUNDLE_BASE_URL + platform.bundleTag() + ".zip");
+        return urls;
+    }
+
+    /**
+     * Descarga e instala el paquete FX (zip con jfxrt.jar + natives/).
+     * Retorna el directorio del bundle listo para usar, o null.
+     */
+    private static File ensureFxBundle() {
+        Platform platform = Platform.detect();
+        if (platform == null) {
+            return null;
+        }
+        File cache = fxCacheDir();
+        if (!cache.isDirectory() && !cache.mkdirs()) {
+            return null;
+        }
+        Closeable lock = acquireLock(new File(cache, ".lock"));
+        if (lock == null) {
+            return findCachedFxBundle(); /* otra instancia esta descargando */
+        }
+        File staging = new File(cache, ".staging-" + System.nanoTime());
+        File archive = new File(cache, ".download-" + System.nanoTime() + ".zip");
+        File target = new File(cache, platform.bundleTag());
+        try {
+            File existing = findCachedFxBundle();
+            if (existing != null) {
+                return existing;
+            }
+            for (String url : fxBundleUrls(platform)) {
+                if (!download(url, archive) || !verifyChecksum(archive, "CREADORCRAFT_FX_SHA256", "creadorcraft.fx.sha256")) {
+                    continue;
+                }
+                if (!extractArchive(archive, staging, true)) {
+                    deleteRecursively(staging);
+                    continue;
+                }
+                /* Localizar el jfxrt.jar dentro de lo extraido (el zip
+                 * lleva un directorio raiz ccafx8-<plataforma>). */
+                File extractedRoot = findDirWithFile(staging, "jfxrt.jar");
+                if (extractedRoot == null) {
+                    deleteRecursively(staging);
+                    continue;
+                }
+                deleteRecursively(target);
+                if (!moveIntoPlace(extractedRoot, target)) {
+                    deleteRecursively(staging);
+                    continue;
+                }
+                writeMarker(target);
+                if (isValidFxBundle(target)) {
+                    return target;
+                }
+                deleteRecursively(target);
+            }
+            return null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            deleteRecursively(staging);
+            deleteRecursively(archive);
+            closeQuietly(lock);
+        }
+    }
+
+    /** Primer directorio (profundidad limitada) que contiene el archivo. */
+    private static File findDirWithFile(File root, String fileName) {
+        if (root == null || !root.isDirectory()) {
+            return null;
+        }
+        if (new File(root, fileName).isFile()) {
+            return root;
+        }
+        File[] children = root.listFiles();
+        if (children == null) {
+            return null;
+        }
+        for (File child : children) {
+            if (child.isDirectory()) {
+                File found = findDirWithFile(child, fileName);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Relanza ESTE MISMO java (ya es 8) con el jfxrt.jar del paquete en
+     * el classpath y los nativos via -Djava.library.path — el esquema
+     * Temurin 8 + JavaFX externo de la accion de CI. El proceso
+     * relanzado vuelve a entrar por main(): al ver FX disponible arranca
+     * MainActivity; si el paquete estuviera roto, la marca
+     * creadorcraft.fx.bundle lleva al fallback del navegador sin bucles.
+     */
+    private static boolean relaunchWithFx(File bundle, String[] args) {
+        File javaHome = new File(System.getProperty("java.home", ""));
+        File java = locateJavaBinary(javaHome, true);
+        if (java == null) {
+            return false;
+        }
+        String classpath = System.getProperty("java.class.path", "");
+        if (classpath.isEmpty()) {
+            try {
+                File jar = new File(DesktopLauncher.class.getProtectionDomain()
+                        .getCodeSource().getLocation().toURI());
+                classpath = jar.getAbsolutePath();
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        File fxJar = new File(bundle, "jfxrt.jar");
+        File natives = new File(bundle, "natives");
+        List<String> cmd = new ArrayList<String>();
+        cmd.add(java.getAbsolutePath());
+        cmd.add("-Djava.library.path=" + natives.getAbsolutePath());
+        cmd.add("-D" + FX_BUNDLE_PROP + "=" + bundle.getAbsolutePath());
+        cmd.add("-cp");
+        cmd.add(fxJar.getAbsolutePath() + File.pathSeparator + classpath);
+        cmd.add(SELF_CLASS);
+        if (args != null) {
+            cmd.addAll(Arrays.asList(args));
+        }
+        try {
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.inheritIO();
+            Process process = pb.start();
+            process.waitFor();
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Raiz del JRE 8 ligero (~/.creadorcraft/jre8). */
+    private static File jre8CacheDir() {
+        String override = getConfig("CREADORCRAFT_JRE8_HOME", "creadorcraft.jre8.home");
+        if (override != null && !override.isEmpty()) {
+            return new File(override);
+        }
+        return new File(new File(System.getProperty("user.home", "."), ".creadorcraft"), "jre8");
+    }
+
+    /** JRE 8 ligero ya cacheado y verificado, o null. */
+    private static File findCachedJre8() {
+        File cached = new File(jre8CacheDir(), "jre");
         if (new File(cached, ".ready").isFile() && locateJavaBinary(cached) != null) {
             return cached;
         }
         return null;
+    }
+
+    /**
+     * JRE 8 ligero para el SO/arquitectura actuales: Temurin (Adoptium,
+     * ~42 MB) con Zulu JRE plano de respaldo (~40-45 MB) donde Temurin
+     * no publica Java 8 (macOS y Linux x86). SIN JavaFX: el paquete FX
+     * se encarga de esa parte.
+     */
+    private static File ensureTemurin8Jre() {
+        Platform platform = Platform.detect();
+        if (platform == null) {
+            return null;
+        }
+        File cache = jre8CacheDir();
+        if (!cache.isDirectory() && !cache.mkdirs()) {
+            return null;
+        }
+        Closeable lock = acquireLock(new File(cache, ".lock"));
+        if (lock == null) {
+            return findCachedJre8();
+        }
+        File staging = new File(cache, ".staging-" + System.nanoTime());
+        String suffix = platform.isZip() ? ".zip" : ".tar.gz";
+        File archive = new File(cache, ".download-" + System.nanoTime() + suffix);
+        File target = new File(cache, "jre");
+        try {
+            File existing = findCachedJre8();
+            if (existing != null) {
+                return existing;
+            }
+            for (String url : temurinUrls(platform)) {
+                if (!download(url, archive) || !verifyChecksum(archive, "CREADORCRAFT_JRE8_SHA256", "creadorcraft.jre8.sha256")) {
+                    continue;
+                }
+                if (!extractArchive(archive, staging, platform.isZip())) {
+                    deleteRecursively(staging);
+                    continue;
+                }
+                File extractedRoot = findRootWithJava(staging);
+                if (extractedRoot == null) {
+                    deleteRecursively(staging);
+                    continue;
+                }
+                deleteRecursively(target);
+                if (!moveIntoPlace(extractedRoot, target)) {
+                    deleteRecursively(staging);
+                    continue;
+                }
+                writeMarker(target);
+                if (locateJavaBinary(target) != null) {
+                    return target;
+                }
+                deleteRecursively(target);
+            }
+            return null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            deleteRecursively(staging);
+            deleteRecursively(archive);
+            closeQuietly(lock);
+        }
+    }
+
+    /**
+     * URLs del JRE 8 ligero: API estable de Adoptium (latest/ga) y, de
+     * respaldo, Zulu JRE plano (sin FX, ~40-45 MB). Temurin 8 no existe
+     * para macOS ni Linux x86: alli el respaldo es la via principal.
+     */
+    private static List<String> temurinUrls(Platform platform) {
+        List<String> urls = new ArrayList<String>();
+        String override = getConfig("CREADORCRAFT_JRE8_URLS", "creadorcraft.jre8.urls");
+        if (override != null) {
+            for (String part : override.split(",")) {
+                String u = part.trim();
+                if (!u.isEmpty()) {
+                    urls.add(u);
+                }
+            }
+        }
+        if (!urls.isEmpty()) {
+            return urls;
+        }
+        String adoptium = platform.adoptiumToken();
+        if (adoptium != null) {
+            urls.add("https://api.adoptium.net/v3/binary/latest/8/ga/"
+                    + adoptium + "/jre/hotspot/normal/eclipse");
+        }
+        String base = "https://cdn.azul.com/zulu/bin/";
+        urls.add(base + "zulu8.98.0.201-ca-jre8.0.514-" + platform.zuluSuffix());
+        urls.add(base + "zulu8.94.0.17-ca-jre8.0.492-" + platform.zuluSuffix());
+        return urls;
     }
 
     private static String getConfig(String envName, String propName) {
@@ -178,7 +578,7 @@ public final class DesktopLauncher {
                 if (!download(url, archive)) {
                     continue;
                 }
-                if (!verifyChecksumIfConfigured(archive)) {
+                if (!verifyChecksum(archive, "CREADORCRAFT_JAVAFX_SHA256", "creadorcraft.javafx.sha256")) {
                     deleteRecursively(archive);
                     continue;
                 }
@@ -203,7 +603,7 @@ public final class DesktopLauncher {
                 writeMarker(target);
                 deleteRecursively(staging);
                 deleteRecursively(archive);
-                if (locateJavaBinary(target) != null) {
+                if (locateJavaBinary(target) != null && hasEmbeddedJfxrt(target)) {
                     return target;
                 }
                 deleteRecursively(target);
@@ -292,10 +692,16 @@ public final class DesktopLauncher {
         }
     }
 
-    private static boolean verifyChecksumIfConfigured(File file) {
-        String expected = getConfig("CREADORCRAFT_JAVAFX_SHA256", "creadorcraft.javafx.sha256");
+    /**
+     * Checksum SHA-256 OPCIONAL de una descarga, por variable de entorno
+     * (p. ej. CREADORCRAFT_FX_SHA256 / CREADORCRAFT_JRE8_SHA256). Sin
+     * valor configurado se aprueba (la validacion real es tamano +
+     * extraccion + verificacion de contenido).
+     */
+    private static boolean verifyChecksum(File file, String envName, String propName) {
+        String expected = getConfig(envName, propName);
         if (expected == null || expected.trim().isEmpty()) {
-            return true; /* sin checksum configurado: se valida por tamano + extraccion */
+            return true;
         }
         String exp = expected.trim().toLowerCase(Locale.ROOT);
         if (exp.startsWith("sha256:")) {
@@ -736,7 +1142,13 @@ public final class DesktopLauncher {
             cmd.add("-cp");
             cmd.add(classpath);
         }
-        cmd.add(MAIN_CLASS);
+        /* Re-entrar por DesktopLauncher (NO directamente en MainActivity):
+         * este metodo se usa tanto para un Zulu FX (trae su jfxrt en ext y
+         * al re-evaluar arranca al momento) como para el JRE 8 LIGERO sin
+         * JavaFX, que necesita el paso del paquete FX externo. Lanzar
+         * MainActivity aqui sin mas moriria con NoClassDefFoundError en el
+         * JRE ligero. */
+        cmd.add(SELF_CLASS);
         if (args != null) {
             cmd.addAll(Arrays.asList(args));
         }
@@ -826,18 +1238,22 @@ public final class DesktopLauncher {
     }
 
     private enum Platform {
-        WINDOWS_X86("win_i686.zip"),
-        WINDOWS_X64("win_x64.zip"),
-        MACOS_X64("macosx_x64.tar.gz"),
-        MACOS_ARM64("macosx_aarch64.tar.gz"),
-        LINUX_X86("linux_i686.tar.gz"),
-        LINUX_X64("linux_x64.tar.gz"),
-        LINUX_ARM64("linux_aarch64.tar.gz");
+        WINDOWS_X86("win_i686.zip", "windows-x86", "windows/x86"),
+        WINDOWS_X64("win_x64.zip", "windows-x64", "windows/x64"),
+        MACOS_X64("macosx_x64.tar.gz", "macos-x64", null),
+        MACOS_ARM64("macosx_aarch64.tar.gz", "macos-arm64", null),
+        LINUX_X86("linux_i686.tar.gz", "linux-x86", null),
+        LINUX_X64("linux_x64.tar.gz", "linux-x64", "linux/x64"),
+        LINUX_ARM64("linux_aarch64.tar.gz", "linux-arm64", "linux/aarch64");
 
         private final String suffix;
+        private final String bundleTag;
+        private final String adoptiumToken;
 
-        Platform(String suffix) {
+        Platform(String suffix, String bundleTag, String adoptiumToken) {
             this.suffix = suffix;
+            this.bundleTag = bundleTag;
+            this.adoptiumToken = adoptiumToken;
         }
 
         boolean isZip() {
@@ -850,6 +1266,20 @@ public final class DesktopLauncher {
 
         String zuluSuffix() {
             return suffix;
+        }
+
+        /** Nombre del paquete FX en la release: ccafx8-<tag>.zip. */
+        String bundleTag() {
+            return "ccafx8-" + bundleTag;
+        }
+
+        /**
+         * Token os/arch de la API de Adoptium para el JRE Temurin 8, o
+         * null donde Temurin no publica Java 8 (macOS y Linux x86: alli
+         * manda el Zulu JRE plano de respaldo).
+         */
+        String adoptiumToken() {
+            return adoptiumToken;
         }
 
         static Platform detect() {
