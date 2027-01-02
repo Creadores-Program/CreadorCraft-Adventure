@@ -40,6 +40,46 @@
                     </archive>
                 </configuration>
             </plugin>
+            <!-- Fat JAR: empaqueta junixsocket (clases + nativos por
+                 plataforma) dentro del JAR de escritorio. Los paquetes
+                 (deb/AppImage/snap/...) copian UN solo archivo: sin shade,
+                 el transporte AF_UNIX del Rich Presence no llegaria al
+                 usuario. El scope system (jfxrt.jar) NUNCA se empaqueta. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.2.4</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <transformers>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>${mainClass}</mainClass>
+                                </transformer>
+                            </transformers>
+                            <!-- Sin firmas: los jars firmados re-firmados a
+                                 medias rompen el classloader con
+                                 SecurityException. -->
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                        <exclude>module-info.class</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 
@@ -66,4 +106,24 @@
             </dependencies>
         </profile>
     </profiles>
+
+    <dependencies>
+        <!-- junixsocket: sockets de dominio AF_UNIX para Java 8 (Java 16 los
+             trae de serie, el wrapper debe correr en 8). Es el transporte
+             del Rich Presence de Discord en Linux y macOS: Discord IPC solo
+             escucha en named pipes (Windows) o sockets Unix (resto).
+             DiscordRichPresenceClient lo usa POR REFLEXION, asi el JAR
+             compila sin el, pero SIN empaquetarlo la presencia muere en
+             silencio fuera de Windows (no habia transporte). Se incluye via
+             maven-shade en el JAR final con sus nativos por plataforma.
+             2.6.2: ultima linea estable basada en Java 8 puro (las 2.7+
+             requieren JDK 16 para COMPILAR; AFUNIXSocketAddress.of(File)
+             existe desde 2.4). -->
+        <dependency>
+            <groupId>com.kohlschutter.junixsocket</groupId>
+            <artifactId>junixsocket-core</artifactId>
+            <version>2.6.2</version>
+            <type>pom</type>
+        </dependency>
+    </dependencies>
 </project>

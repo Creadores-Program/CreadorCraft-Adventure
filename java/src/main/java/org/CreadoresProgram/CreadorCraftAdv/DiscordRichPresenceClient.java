@@ -24,9 +24,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class DiscordRichPresenceClient implements Closeable {
 
-    private static final int OP_HANDSHAKE = 0;
-    private static final int OP_FRAME = 1;
-    private static final int OP_CLOSE = 2;
+    /* Opcodes del IPC de Discord (especificacion oficial):
+     * 1 = Handshake, 2 = Frame (comandos), 3 = Close. Antes estaban
+     * desplazados (0/1/2): el servidor de Discord ignora un handshake
+     * con op 0 y la presencia nunca llegaba a mostrarse. */
+    private static final int OP_HANDSHAKE = 1;
+    private static final int OP_FRAME = 2;
+    private static final int OP_CLOSE = 3;
 
     private final String applicationId;
     private final AtomicBoolean enabled = new AtomicBoolean(true);
@@ -210,37 +214,73 @@ public final class DiscordRichPresenceClient implements Closeable {
         return true;
     }
 
+    /**
+     * Cierra el transporte de forma segura. Trabaja sobre una referencia
+     * LOCAL y anula el campo PRIMERO: sendFrame puede REENTRAR aqui via
+     * su catch (disconnectQuietly), y con el patron anterior la
+     * reentrada anulaba el campo y el retorno hacia NPE en
+     * transport.close() del contexto exterior (reproducido por el arnes
+     * E2E contra un servidor que cierra la conexion).
+     */
     private synchronized void disconnectQuietly() {
         connected.set(false);
-        if (transport != null) {
-            try {
-                sendFrame(OP_CLOSE, "{}");
-            } catch (Exception ignored) {
-            }
-            try {
-                transport.close();
-            } catch (IOException ignored) {
-            }
-            transport = null;
+        Transport t = transport;
+        transport = null;
+        if (t == null) {
+            return;
+        }
+        try {
+            sendFrameOn(t, OP_CLOSE, "{}");
+        } catch (Throwable ignored) {
+        }
+        try {
+            t.close();
+        } catch (Throwable ignored) {
         }
     }
 
     private synchronized boolean sendFrame(int opcode, String jsonPayload) {
-        if (transport == null || !transport.isOpen()) {
+        Transport t = transport;
+        if (t == null || !isTransportOpen(t)) {
             return false;
         }
         try {
-            byte[] data = jsonPayload.getBytes(StandardCharsets.UTF_8);
-            ByteBuffer header = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
-            header.putInt(opcode);
-            header.putInt(data.length);
-
-            transport.write(header.array());
-            transport.write(data);
-            transport.flush();
+            sendFrameOn(t, opcode, jsonPayload);
             return true;
-        } catch (IOException e) {
+        } catch (Throwable e) {
+            /* Incluye RuntimeException del socket: la reconexion
+             * quedara limpia en el proximo ensureConnected. */
             disconnectQuietly();
+            return false;
+        }
+    }
+
+    /** Escritura cruda sobre un transporte CONCRETO (sin tocar el campo).
+     *  El IOException de la escritura lo gestionan los llamadores
+     *  (sendFrame reconecta; disconnectQuietly lo ignora). */
+    private boolean sendFrameOn(Transport t, int opcode, String jsonPayload)
+            throws IOException {
+        if (t == null || !isTransportOpen(t)) {
+            return false;
+        }
+        byte[] data = jsonPayload.getBytes(StandardCharsets.UTF_8);
+        ByteBuffer header = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        header.putInt(opcode);
+        header.putInt(data.length);
+        t.write(header.array());
+        t.write(data);
+        t.flush();
+        return true;
+    }
+
+    /** isOpen() sin riesgo: un transporte que lanza se trata como cerrado. */
+    private static boolean isTransportOpen(Transport t) {
+        if (t == null) {
+            return false;
+        }
+        try {
+            return t.isOpen();
+        } catch (Throwable ignored) {
             return false;
         }
     }
@@ -462,6 +502,13 @@ public final class DiscordRichPresenceClient implements Closeable {
 
     /**
      * Envoltorio reflexivo para junixsocket (Java 8) en Linux/macOS.
+     *
+     * <p>junixsocket se empaqueta dentro del JAR (maven-shade, ver pom):
+     * sin el, los sockets AF_UNIX no existen en Java 8 y la presencia
+     * muere en silencio fuera de Windows. La reflexion tolera las dos
+     * API de direccion: {@code AFUNIXSocketAddress.of(File)} (2.4+) y el
+     * constructor {@code new AFUNIXSocketAddress(File)} (lineas 2.x
+     * anteriores; deprecado pero funcional).
      */
     private static final class UnixSocketTransport implements Transport {
         private final Object afSocket;
@@ -482,8 +529,14 @@ public final class DiscordRichPresenceClient implements Closeable {
             Method newInstance = socketClass.getMethod("newInstance");
             Object socket = newInstance.invoke(null);
 
-            Method ofFile = addrClass.getMethod("of", File.class);
-            Object address = ofFile.invoke(null, socketFile);
+            Object address = null;
+            try {
+                Method ofFile = addrClass.getMethod("of", File.class);
+                address = ofFile.invoke(null, socketFile);
+            } catch (NoSuchMethodException e) {
+                /* junixsocket < 2.4: fabrica por constructor. */
+                address = addrClass.getConstructor(File.class).newInstance(socketFile);
+            }
 
             Method connect = socketClass.getMethod("connect", java.net.SocketAddress.class);
             connect.invoke(socket, address);
@@ -495,7 +548,17 @@ public final class DiscordRichPresenceClient implements Closeable {
 
         @Override
         public boolean isOpen() {
-            return open && afSocket instanceof Socket && !((Socket) afSocket).isClosed();
+            if (!open || !(afSocket instanceof Socket)) {
+                return false;
+            }
+            /* isClosed() del socket junixsocket puede lanzar en estados
+             * rotos: cualquier fallo cuenta como cerrado (el llamador
+             * reintentara la reconexion). */
+            try {
+                return !((Socket) afSocket).isClosed();
+            } catch (Throwable ignored) {
+                return false;
+            }
         }
 
         @Override

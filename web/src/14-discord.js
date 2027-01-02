@@ -24,6 +24,11 @@
  *     mas reciente); las entradas a partida (setServer) van INMEDIATAS.
  *   - CICLO DE VIDA: beforeunload/pagehide limpian la presencia; al
  *     arrancar se anuncia 'menus'.
+ *   - PREFERENCIA DEL JUGADOR (settings.discordRpc, ajustes > Red y
+ *     almacenamiento): fila visible SOLO con puente (isSupported);
+ *     desactivar limpia la presencia y encola nada; reactivar reenvia
+ *     el estado logico vigente. El puente Java sobrevive a recargas:
+ *     el ajuste se re-aplica al arrancar (init).
  */
 (function (window) {
     'use strict';
@@ -42,7 +47,9 @@
         this._bridgeCache = null;
         this._last = null;     /* ultimo payload DESPACHADO (dedup) */
         this._pending = null;  /* payload esperando al debounce */
+        this._current = null;  /* estado LOGICO actual (seguira actualizando deshabilitado) */
         this._timer = null;
+        this._enabled = true;  /* preferencia del jugador (settings.discordRpc) */
     }
 
     /** Clave i18n del idioma de la pagina (localizacion estatica). */
@@ -96,9 +103,13 @@
         }
     };
 
-    /** Encola con debounce (menus). Latest-wins: rafagas -> 1 envio. */
+    /** Encola con debounce (menus). Latest-wins: rafagas -> 1 envio.
+     *  Deshabilitado: solo se recuerda el estado logico (_current) para
+     *  reanudarlo si el jugador reactiva la presencia. */
     CCADiscord.prototype._push = function (payload) {
         var self = this;
+        this._current = payload;
+        if (!this._enabled) { return; }
         this._pending = payload;
         if (this._samePayload(payload, this._last)) {
             /* Sin cambios reales: no molestar a Discord y cancelar
@@ -119,6 +130,8 @@
 
     /** Envio INMEDIATO (entrar a partida): transicion significativa. */
     CCADiscord.prototype._pushNow = function (payload) {
+        this._current = payload;
+        if (!this._enabled) { return; }
         this._cancelTimer();
         this._pending = null;
         if (this._samePayload(payload, this._last)) { return; }
@@ -126,6 +139,36 @@
     };
 
     /* ================= API publica ================= */
+
+    /** ¿Existe el puente window.discordRpc del wrapper? (Configuracion
+     *  muestra la fila de Discord solo cuando esto es true; deteccion
+     *  barata y repetible — la inyeccion puede llegar tarde). */
+    CCADiscord.prototype.isSupported = function () {
+        return !!this._bridge();
+    };
+
+    /**
+     * Preferencia del jugador (ajustes > Red y almacenamiento):
+     * activar/desactivar el Rich Presence. Desactivar limpia la
+     * presencia actual; reactivar reenvia el estado logico vigente
+     * (menus o servidor) sin esperar al proximo cambio de pantalla.
+     */
+    CCADiscord.prototype.setEnabled = function (enable) {
+        this._enabled = !!enable;
+        var b = this._bridge();
+        if (!b) { return; }
+        if (!this._enabled) {
+            this._cancelTimer();
+            this._pending = null;
+            /* El puente de Java deshabilita el cliente y limpia la
+             * presencia atomica (DiscordRpcBridge.setEnabled). */
+            try { b.setEnabled(false); } catch (e) { /* silencio seguro */ }
+        } else {
+            try { b.setEnabled(true); } catch (e) { /* silencio seguro */ }
+            var cur = this._current;
+            if (cur) { this._dispatch(cur); }
+        }
+    };
 
     /** Estado 1: en menus (sin invitacion ni direccion). */
     CCADiscord.prototype.menus = function () {
@@ -191,9 +234,20 @@
         }
     };
 
-    /** Arranque: presencia inicial de menus + limpieza al cerrar. */
+    /** Arranque: preferencia persistida (settings.discordRpc), presencia
+     *  inicial de menus + limpieza al cerrar. */
     CCADiscord.prototype.init = function () {
         var self = this;
+        var st = CCAW.theme && CCAW.theme.settings;
+        this._enabled = !(st && st.discordRpc === false);
+        if (!this._enabled) {
+            /* Alinea un puente recien inyectado (objeto Java nuevo) con
+             * la preferencia guardada; no hay presencia que limpiar. */
+            var b = this._bridge();
+            if (b) {
+                try { b.setEnabled(false); } catch (e) { /* silencio */ }
+            }
+        }
         on(window, 'beforeunload', function () { self.clear(); });
         on(window, 'pagehide', function () { self.clear(); });
         this.menus();

@@ -186,6 +186,27 @@
     /** URL ABSOLUTA para el puente nativo (Java descarga por HTTP).
      *  Truco del <a> (resuelve como el navegador) con respaldo manual
      *  que resuelve segmentos '../' en ES3 puro. */
+    /** URL para el PUENTE NATIVO: si el puente declara mediaKind() (p. ej.
+     *  "mp3" en el wrapper JavaFX, cuyo MediaPlayer NO reproduce OGG
+     *  Vorbis), se usan las URLs .mp3 del config (audioMenuMp3 /
+     *  audioClickMp3). El puente de Android no implementa mediaKind y
+     *  sigue recibiendo sus .ogg de siempre. */
+    CCAAudio.prototype._bridgeUrl = function (which) {
+        var cfg = CCAW.config || {};
+        var kind = '';
+        var b = this._bridgeCache;
+        try {
+            if (b && typeof b.mediaKind === 'function') {
+                kind = b.mediaKind();
+            }
+        } catch (e) { kind = ''; }
+        if (kind === 'mp3') {
+            var u = which === 'click' ? cfg.audioClickMp3 : cfg.audioMenuMp3;
+            if (u) { return u; }
+        }
+        return this._audioUrl(which);
+    };
+
     CCAAudio.prototype._absUrl = function (u) {
         if (!u) { return u; }
         if (u.indexOf('://') > 0) { return u; }   /* ya absoluta */
@@ -235,8 +256,8 @@
             this._bridgeCache = b;
             /* Precarga del clic (pequeño) para que suene ya desde el
              * primer toque aunque la música siga descargándose. */
-            try { b.preload(this._absUrl(this._audioUrl('click'))); } catch (e2) { }
-            try { b.preload(this._absUrl(this._audioUrl('menu'))); } catch (e3) { }
+            try { b.preload(this._absUrl(this._bridgeUrl('click'))); } catch (e2) { }
+            try { b.preload(this._absUrl(this._bridgeUrl('menu'))); } catch (e3) { }
         }
         return b;
     };
@@ -291,7 +312,7 @@
             if (self._muted()) { return; }
             var r = 0;
             try {
-                r = bridge.playClick(self._absUrl(self._audioUrl('click')),
+                r = bridge.playClick(self._absUrl(self._bridgeUrl('click')),
                                      self._vol('clickVol'));
             } catch (e) { r = 0; }
             if (r === 1 || r === 2) { return; }   /* sonó o descargará */
@@ -409,7 +430,7 @@
             this.menuFading = false;
             var r = 0;
             try {
-                r = bridge.playMusic(this._absUrl(this._audioUrl('menu')),
+                r = bridge.playMusic(this._absUrl(this._bridgeUrl('menu')),
                                      this._vol('musicVol'));
             } catch (e) { r = 0; }
             if (r === 1 || r === 2) {

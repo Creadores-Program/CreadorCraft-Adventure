@@ -109,6 +109,7 @@
   "settings.net.persistence": "Archiviazione locale",
   "settings.net.cache": "Dati salvati",
   "settings.net.clearCache": "Cancella dati locali",
+  "settings.net.discordRpc": "Rich Presence di Discord",
   "settings.net.clearConfirm": "Cancellare tutti i dati salvati in questo browser? Perderai le impostazioni, i server aggiunti e la sessione dell'account.",
   "settings.net.clearDone": "Dati locali cancellati.",
   "settings.net.entries": "%s voci salvate",

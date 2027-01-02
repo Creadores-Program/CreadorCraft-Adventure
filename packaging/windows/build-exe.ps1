@@ -1,5 +1,8 @@
 # Compila el instalador EXE (Inno Setup) con el JAR de escritorio.
-# Requiere Inno Setup 6 (ISCC.exe) y, opcionalmente, ImageMagick para el icono.
+# Requiere Inno Setup 6 (ISCC.exe). El icono multi-resolucion
+# (packaging/windows/CreadorCraft.ico) va incluido en el repo, asi el
+# instalador y los accesos directos SIEMPRE llevan icono (el runner de
+# Windows no tiene ImageMagick y antes se compilaba sin ninguno).
 param(
     [Parameter(Mandatory = $true)][string]$JarPath,
     [Parameter(Mandatory = $true)][string]$OutDir
@@ -20,17 +23,24 @@ if (Test-Path $pom) {
 }
 $versionNumeric = ($versionDisplay -split '-')[0]
 
-# Icono .ico multirresolucion a partir del PNG (si hay ImageMagick).
+# Icono .ico multi-resolucion: primero el del repo (generado con el
+# resto de los iconos del packaging); como ultimo recurso se intenta
+# regenerarlo con ImageMagick si existiera.
 $icon = ''
-$png = Join-Path $root 'web\assets\icon.png'
-$ico = Join-Path $out 'CreadorCraft.ico'
-$magick = Get-Command magick -ErrorAction SilentlyContinue
-if (-not $magick) { $magick = Get-Command convert -ErrorAction SilentlyContinue }
-if ($magick -and (Test-Path $png)) {
-    try {
-        & $magick.Source $png -define 'icon:auto-resize=256,128,64,48,32,16' $ico | Out-Null
-        if ((Test-Path $ico) -and ((Get-Item $ico).Length -gt 0)) { $icon = $ico }
-    } catch { }
+$committedIco = Join-Path $PSScriptRoot 'CreadorCraft.ico'
+if (Test-Path $committedIco) {
+    $icon = $committedIco
+} else {
+    $png = Join-Path $root 'web\assets\icon.png'
+    $ico = Join-Path $out 'CreadorCraft.ico'
+    $magick = Get-Command magick -ErrorAction SilentlyContinue
+    if (-not $magick) { $magick = Get-Command convert -ErrorAction SilentlyContinue }
+    if ($magick -and (Test-Path $png)) {
+        try {
+            & $magick.Source $png -define 'icon:auto-resize=256,128,64,48,32,16' $ico | Out-Null
+            if ((Test-Path $ico) -and ((Get-Item $ico).Length -gt 0)) { $icon = $ico }
+        } catch { }
+    }
 }
 
 $iscc = $null

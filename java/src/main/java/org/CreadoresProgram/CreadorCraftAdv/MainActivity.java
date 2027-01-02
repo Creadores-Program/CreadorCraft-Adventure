@@ -12,7 +12,7 @@ import javafx.scene.web.WebView;
 import javafx.scene.image.Image;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCombination;
-import javafx.scene.input.KeyCodeCombination;
+import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
 import netscape.javascript.JSObject;
 
@@ -21,6 +21,8 @@ public class MainActivity extends Application {
 
     private DiscordRichPresenceClient discordRpc;
     private DiscordRpcBridge discordRpcBridge;
+    private DesktopBridge desktopBridge;
+    private NativeAudioBridge nativeAudioBridge;
 
     @Override
     public void start(final Stage stage) throws Exception {
@@ -37,24 +39,47 @@ public class MainActivity extends Application {
             discordRpcBridge = null;
         }
 
-        /* Registro de window.discordRpc en el contexto JS. El listener del
-         * LoadWorker se dispara en el JavaFX Application Thread (requisito
-         * de JSObject/setMember) y SOLO en SUCCEEDED: con cada recarga la
-         * pagina recibe un contexto JS NUEVO, de modo que re-registrar en
-         * cada exito NO duplica nada (setMember es una asignacion de
-         * propiedad sobre ese contexto; el objeto viejo muere con su
-         * contexto). Sin Java/navegador normal, la web detecta la ausencia
-         * de discordRpc y hace no-op (14-discord.js). */
+        /* Puente de escritorio (pantalla completa desde la web: el WebView
+         * NO implementa la API JS de fullscreen y el boton de la web quedaba
+         * muerto) y puente de audio nativo (el WebView de JavaFX 8 no
+         * reproduce <audio>/<video>: clic y musica suenan por MediaPlayer). */
+        try {
+            desktopBridge = new DesktopBridge(stage);
+        } catch (Throwable ignored) {
+            desktopBridge = null;
+        }
+        try {
+            nativeAudioBridge = new NativeAudioBridge();
+        } catch (Throwable ignored) {
+            nativeAudioBridge = null;
+        }
+
+        /* Registro de window.discordRpc / ccaDesktop / ccaNativeAudio en el
+         * contexto JS. El listener del LoadWorker se dispara en el JavaFX
+         * Application Thread (requisito de JSObject/setMember) y SOLO en
+         * SUCCEEDED: con cada recarga la pagina recibe un contexto JS
+         * NUEVO, de modo que re-registrar en cada exito NO duplica nada
+         * (setMember es una asignacion de propiedad sobre ese contexto; el
+         * objeto viejo muere con su contexto). Sin Java/navegador normal,
+         * la web detecta la ausencia de cada puente y hace no-op. */
         engine.getLoadWorker().stateProperty().addListener((obs, oldState, newState) -> {
             if (newState == Worker.State.SUCCEEDED) {
                 try {
                     String loc = engine.getLocation();
-                    if (loc != null && loc.startsWith(URL_BASE) && discordRpcBridge != null) {
+                    if (loc != null && loc.startsWith(URL_BASE)) {
                         JSObject win = (JSObject) engine.executeScript("window");
-                        win.setMember("discordRpc", discordRpcBridge);
+                        if (discordRpcBridge != null) {
+                            win.setMember("discordRpc", discordRpcBridge);
+                        }
+                        if (desktopBridge != null) {
+                            win.setMember("ccaDesktop", desktopBridge);
+                        }
+                        if (nativeAudioBridge != null) {
+                            win.setMember("ccaNativeAudio", nativeAudioBridge);
+                        }
                     }
                 } catch (Throwable ignored) {
-                    /* Sin JSObject disponible: la web sigue sin RPC. */
+                    /* Sin JSObject disponible: la web sigue sin puentes. */
                 }
             }
         });
@@ -93,20 +118,31 @@ public class MainActivity extends Application {
         stage.setFullScreenExitHint("");
         stage.setFullScreen(true);
         stage.setFullScreenExitKeyCombination(KeyCombination.NO_MATCH);
-        KeyCombination f11 = new KeyCodeCombination(KeyCode.F11);
-        scene.getAccelerators().put(f11, new Runnable() {
-            @Override
-            public void run() {
-                stage.setFullScreen(!stage.isFullScreen());
+
+        /* F11: EVENT FILTER a nivel de Scene, no acelerador. El WebView
+         * consume los KeyEvent cuando tiene el foco (la pagina recibe el
+         * foco al cargar), y entonces los aceleradores de la Scene DEJAN
+         * de dispararse: F11 funcionaba a lo sumo la primera vez y despues
+         * "no hacia nada". El filtro corre en fase de captura (Window ->
+         * Scene -> nodos), SIEMPRE antes de que el WebView se trague el
+         * evento, con o sin foco en la pagina. */
+        scene.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.getCode() == KeyCode.F11) {
+                event.consume();
+                try {
+                    stage.setFullScreen(!stage.isFullScreen());
+                } catch (Throwable ignored) {
+                }
             }
         });
 
-        /* Cierre limpio: la presencia se limpia y el RPC se apaga tanto
-         * desde el boton de cerrar de la ventana como de cualquier otra
-         * salida (stop() cubre Platform.exit y el cierre de la ultima
+        /* Cierre limpio: audio liberado, presencia limpiada y RPC apagado
+         * tanto desde el boton de cerrar de la ventana como de cualquier
+         * otra salida (stop() cubre Platform.exit y el cierre de la ultima
          * ventana; close() es idempotente). */
         stage.setOnCloseRequest(event -> {
             shutdownWebView(engine);
+            shutdownAudio();
             shutdownDiscord();
         });
         stage.setMinWidth(800);
@@ -145,8 +181,19 @@ public class MainActivity extends Application {
         }
     }
 
+    /** Libera los reproductores del puente de audio (idempotente). */
+    private void shutdownAudio() {
+        if (nativeAudioBridge != null) {
+            try {
+                nativeAudioBridge.shutdown();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     @Override
     public void stop() {
+        shutdownAudio();
         shutdownDiscord();
     }
 

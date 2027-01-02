@@ -216,6 +216,10 @@ jobs:
         run: |
           test -f java/target/CreadorCraft-Adventure-desktop.jar
           unzip -p java/target/CreadorCraft-Adventure-desktop.jar META-INF/MANIFEST.MF | grep -q "Main-Class: org.CreadoresProgram.CreadorCraftAdv.DesktopLauncher"
+          # junixsocket empaquetado (transporte AF_UNIX del Rich Presence
+          # de Discord en Linux/macOS; sin el, la presencia muere en
+          # silencio fuera de Windows).
+          unzip -l java/target/CreadorCraft-Adventure-desktop.jar | grep -q "org/newsclub/net/unix/AFUNIXSocket"
           echo "JAR de escritorio verificado"
 
       - name: Upload Desktop JAR artifact
@@ -343,7 +347,7 @@ jobs:
       - name: Install packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm imagemagick
+          sudo apt-get install -y --no-install-recommends rpm
 
       - name: Build DEB and RPM
         run: bash packaging/linux/build-deb-rpm.sh dist/jar/CreadorCraft-Adventure-desktop.jar dist/linux
@@ -394,7 +398,7 @@ jobs:
       - name: Install AppImage tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends curl file imagemagick squashfs-tools
+          sudo apt-get install -y --no-install-recommends curl file squashfs-tools
 
       - name: Build AppImage
         run: bash packaging/linux/build-appimage.sh dist/jar/CreadorCraft-Adventure-desktop.jar dist/appimage
@@ -438,13 +442,9 @@ jobs:
           name: CreadorCraftAdventure-Desktop
           path: dist/jar
 
-      - name: Install imagemagick
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends imagemagick
-
       # Prepara el arbol de construccion del snap (el JAR y el lanzador se
       # copian dentro de packaging/snap; snap/gui lleva .desktop e icono).
+      # El icono viene del set multi-tamaño comprometido en el repo.
       - name: Stage snap sources
         run: |
           cp dist/jar/CreadorCraft-Adventure-desktop.jar packaging/snap/CreadorCraft-Adventure-desktop.jar
@@ -453,7 +453,8 @@ jobs:
           sed 's/^Exec=.*/Exec=creadorcraft-adventure/; s|^Icon=.*|Icon=${SNAP}/meta/gui/creadorcraft-adventure.png|' \
             packaging/linux/creadorcraft-adventure.desktop \
             > packaging/snap/snap/gui/creadorcraft-adventure.desktop
-          convert web/assets/icon.png -resize 256x256 packaging/snap/snap/gui/creadorcraft-adventure.png
+          cp packaging/linux/icons/hicolor/256x256/apps/creadorcraft-adventure.png \
+            packaging/snap/snap/gui/creadorcraft-adventure.png
 
       - name: Build snap
         id: snapcraft
@@ -501,7 +502,7 @@ jobs:
       - name: Install Flatpak tooling and runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder imagemagick
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
           flatpak remote-add --if-not-exists --user flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
 
@@ -514,7 +515,7 @@ jobs:
           cp packaging/linux/launcher.sh "$STAGE/launcher.sh"
           sed 's/^Exec=.*/Exec=creadorcraft-adventure/' packaging/linux/creadorcraft-adventure.desktop \
             > "$STAGE/creadorcraft-adventure.desktop"
-          convert web/assets/icon.png -resize 256x256 "$STAGE/icon.png"
+          cp packaging/linux/icons/hicolor/256x256/apps/creadorcraft-adventure.png "$STAGE/icon.png"
           flatpak-builder --user --force-clean --disable-rofiles-fuse \
             --repo="$PWD/dist/flatpak-repo" "$PWD/dist/flatpak-build" "$STAGE/manifest.yml"
           flatpak build-bundle \

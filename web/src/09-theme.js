@@ -46,6 +46,7 @@
             clickVol: DEFAULTS.clickVol,
             muteAll: false,      /* silencio total (música + clics) */
             cinematics: true,    /* cinemáticas de fondo de los menús */
+            discordRpc: true,    /* Rich Presence (solo wrapper de escritorio) */
             wsMode: 'auto'       /* 'auto' (cadena con respaldo) | 'native' */
         };
         this.colorInputSupported = false;
@@ -79,7 +80,8 @@
     CCATheme.prototype._valid = function (k) {
         return k === 'frame' || k === 'button' || k === 'ent' ||
                k === 'music' || k === 'musicVol' || k === 'clickVol' ||
-               k === 'muteAll' || k === 'cinematics' || k === 'wsMode';
+               k === 'muteAll' || k === 'cinematics' || k === 'discordRpc' ||
+               k === 'wsMode';
     };
 
     CCATheme.prototype._sanitize = function (k, v) {
@@ -92,6 +94,7 @@
             return n;
         }
         if (k === 'muteAll' || k === 'cinematics') { return v === 'true' ? true : false; }
+        if (k === 'discordRpc') { return v === 'false' ? false : true; }
         if (k === 'wsMode') { return v === 'native' ? 'native' : 'auto'; }
         return this.validHex(v) ? this.normalizeHex(v) : DEFAULTS[k];
     };
@@ -226,6 +229,7 @@
                     ' musicVol:' + s.musicVol + ' clickVol:' + s.clickVol +
                     ' muteAll:' + (s.muteAll ? 'true' : 'false') +
                     ' cinematics:' + (s.cinematics ? 'true' : 'false') +
+                    ' discordRpc:' + ((s.discordRpc !== false) ? 'true' : 'false') +
                     ' wsMode:' + s.wsMode;
         CCAW.store.set('settings', value);
     };

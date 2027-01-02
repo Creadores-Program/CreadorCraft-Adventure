@@ -903,6 +903,14 @@ img { -ms-interpolation-mode: bicubic; }
                             <div class="cc-color-row">
                                 <div class="cc-btn cc-btn-small cc-btn-danger" id="btn-clear-store">{{STR:settings.net.clearCache}}</div>
                             </div>
+
+                            <!-- Rich Presence de Discord: solo visible cuando
+                                 el puente del wrapper existe (10-ui.js
+                                 _syncDiscordRow controla el display). -->
+                            <div class="cc-label" id="discord-rpc-label" style="display:none;">{{STR:settings.net.discordRpc}}</div>
+                            <div class="cc-color-row" id="discord-rpc-row" style="display:none;">
+                                <div class="cc-btn cc-btn-small" id="btn-discord-toggle">&mdash;</div>
+                            </div>
                         </div>
 
                         <!-- Acerca de -->
@@ -1058,9 +1066,15 @@ window.CCAW_CONFIG = {
      * (window.ccaNativeAudio) descarga estas URLs y las cachea; la
      * version ?v= permite cambiar el sonido actualizando SOLO la web
      * (sube ?v=2 al reemplazar el .ogg; el APK no se reconstruye).
-     * El camino HTML5 (<audio>/<video>) usa las mismas URLs. */
+     * El camino HTML5 (<audio>/<video>) usa las mismas URLs.
+     * Las variantes .mp3 son para puentes nativos SIN Vorbis: el
+     * wrapper JavaFX declara mediaKind() "mp3" (su MediaPlayer solo
+     * reproduce MP3/AIFF/WAV) y recibe estas URLs; Android no declara
+     * mediaKind y sigue con los .ogg. */
     audioMenu: "{{ASSETS}}/audio/menu.ogg?v=1",
     audioClick: "{{ASSETS}}/audio/click.ogg?v=1",
+    audioMenuMp3: "{{ASSETS}}/audio/menu.mp3?v=1",
+    audioClickMp3: "{{ASSETS}}/audio/click.mp3?v=1",
     version: "1.0.0",
     strings: {{STRINGS_JSON}}
 };

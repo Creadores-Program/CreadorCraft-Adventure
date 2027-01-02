@@ -109,6 +109,7 @@
   "settings.net.persistence": "Armazenamento local",
   "settings.net.cache": "Dados salvos",
   "settings.net.clearCache": "Apagar dados locais",
+  "settings.net.discordRpc": "Rich Presence do Discord",
   "settings.net.clearConfirm": "Apagar todos os dados salvos neste navegador? Você perderá seus ajustes, os servidores adicionados e a sessão da conta.",
   "settings.net.clearDone": "Dados locais apagados.",
   "settings.net.entries": "%s entradas salvas",

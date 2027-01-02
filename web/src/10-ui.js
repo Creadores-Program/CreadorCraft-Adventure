@@ -539,6 +539,10 @@
         /* Pantalla completa (estado + botón visible solo en ventana). */
         this._syncFsRow();
 
+        /* Rich Presence de Discord: fila visible SOLO si el puente del
+         * wrapper existe (en navegador/Android no hay nada que decidir). */
+        this._syncDiscordRow();
+
         /* WebSocket: constructor disponible + conexión. */
         var wsEl = $('ws-state');
         if (wsEl) {
@@ -587,6 +591,28 @@
             var wst = CCAW.auth.wakeState;
             this._setText(authEl,
                 wakeMap[wst] ? this.str(wakeMap[wst]) : '\u2014');
+        }
+    };
+
+    /** Fila de Discord (Red y almacenamiento): visible SOLO cuando el
+     *  puente window.discordRpc del wrapper existe. La deteccion se
+     *  repite en cada sync (cache positiva en el propio CCADiscord):
+     *  la inyeccion llega tras SUCCEEDED, posiblemente despues de abrir
+     *  Configuracion por primera vez. */
+    CCAUI.prototype._syncDiscordRow = function () {
+        var label = $('discord-rpc-label');
+        var row = $('discord-rpc-row');
+        var btn = $('btn-discord-toggle');
+        if (!label || !row || !btn) { return; }
+        var supported = !!(CCAW.discord && CCAW.discord.isSupported());
+        var show = supported ? '' : 'none';
+        try {
+            label.style.display = show;
+            row.style.display = show;
+        } catch (e) { /* estilos bloqueados: fila queda como este */ }
+        if (supported) {
+            this._setText(btn,
+                this._onOff(CCAW.theme.settings.discordRpc !== false));
         }
     };
 
@@ -751,6 +777,17 @@
             var st = CCAW.theme.settings;
             st.wsMode = (st.wsMode === 'native') ? 'auto' : 'native';
             CCAW.theme.persist();
+            this._syncSettingsUI();
+        });
+
+        /* Rich Presence de Discord: solo visible con puente (fila oculta
+         * por _syncDiscordRow en navegador/Android). El ajuste se persiste
+         * como el resto y se aplica en vivo (14-discord.js). */
+        this.bindBtn('btn-discord-toggle', function () {
+            var st = CCAW.theme.settings;
+            st.discordRpc = !(st.discordRpc !== false);
+            CCAW.theme.persist();
+            if (CCAW.discord) { CCAW.discord.setEnabled(st.discordRpc); }
             this._syncSettingsUI();
         });
 
@@ -1188,7 +1225,30 @@
 
     /* ================= Pantalla completa condicional ================= */
 
+    /* Puente del wrapper de escritorio (window.ccaDesktop, MainActivity
+     * JavaFX): el WebView de JavaFX 8 NO implementa la API JS de pantalla
+     * completa (requestFullscreen no existe), asi que el boton no hacia
+     * nada dentro del wrapper. Cache SOLO positiva: sin puente (navegador,
+     * PWA, Android) todo sigue por la API estandar. */
+    CCAUI.prototype._desktop = function () {
+        if (this._desktopCache) { return this._desktopCache; }
+        var b = null;
+        try {
+            var o = window.ccaDesktop;
+            if (o && typeof o.isFullscreen === 'function' &&
+                typeof o.setFullscreen === 'function') {
+                b = o;
+            }
+        } catch (e) { b = null; }
+        if (b) { this._desktopCache = b; }
+        return b;
+    };
+
     CCAUI.prototype._isFullscreen = function () {
+        var desk = this._desktop();
+        if (desk) {
+            try { return !!desk.isFullscreen(); } catch (e) { /* abajo */ }
+        }
         var d = window.document;
         if (d.fullscreenElement || d.webkitFullscreenElement ||
             d.mozFullScreenElement || d.msFullscreenElement) { return true; }
@@ -1213,6 +1273,14 @@
     };
 
     CCAUI.prototype._requestFullscreen = function () {
+        var desk = this._desktop();
+        if (desk) {
+            /* Wrapper JavaFX: la ventana del STAGE, no el documento. */
+            var want = !this._isFullscreen();
+            try { desk.setFullscreen(want); } catch (e) { /* ignorado */ }
+            this._updateFullscreenBtn();
+            return;
+        }
         var el = window.document.documentElement;
         var req = el.requestFullscreen || el.webkitRequestFullscreen ||
                   el.mozRequestFullScreen || el.msRequestFullscreen ||

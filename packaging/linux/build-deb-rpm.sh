@@ -41,6 +41,7 @@ install -d "$STAGE/usr/lib/creadorcraft" \
     "$STAGE/usr/bin" \
     "$STAGE/usr/share/applications" \
     "$STAGE/usr/share/icons/hicolor/256x256/apps" \
+    "$STAGE/usr/share/pixmaps" \
     "$STAGE/DEBIAN"
 
 install -m 644 "$JAR" "$STAGE/usr/lib/creadorcraft/CreadorCraft-Adventure-desktop.jar"
@@ -49,13 +50,21 @@ ln -s /usr/lib/creadorcraft/launcher.sh "$STAGE/usr/bin/creadorcraft"
 install -m 644 "$ROOT/packaging/linux/creadorcraft-adventure.desktop" \
     "$STAGE/usr/share/applications/creadorcraft-adventure.desktop"
 
-ICON_SRC="$ROOT/web/assets/icon.png"
-ICON_DST="$STAGE/usr/share/icons/hicolor/256x256/apps/creadorcraft-adventure.png"
-if command -v convert >/dev/null 2>&1; then
-    convert "$ICON_SRC" -resize 256x256 "$ICON_DST"
-else
-    cp "$ICON_SRC" "$ICON_DST"
-fi
+# Iconos multi-tamaño YA generados en el repo (packaging/linux/icons):
+# cada directorio hicolor/<N>x<N> lleva SIEMPRE la imagen del tamaño
+# exacto (antes se copiaba un PNG 1080x1080 dentro de 256x256 si
+# ImageMagick no estaba — icono inválido que varios lanzadores
+# rechanzan). Se añade /usr/share/pixmaps como ruta de respaldo que
+# consultan gestores ligeros.
+ICON_ROOT="$ROOT/packaging/linux/icons"
+for size in 16 24 32 48 64 96 128 256 512; do
+    install -d "$STAGE/usr/share/icons/hicolor/${size}x${size}/apps"
+    install -m 644 \
+        "$ICON_ROOT/hicolor/${size}x${size}/apps/creadorcraft-adventure.png" \
+        "$STAGE/usr/share/icons/hicolor/${size}x${size}/apps/creadorcraft-adventure.png"
+done
+install -m 644 "$ICON_ROOT/pixmaps/creadorcraft-adventure.png" \
+    "$STAGE/usr/share/pixmaps/creadorcraft-adventure.png"
 
 INSTALLED_SIZE=$(du -sk "$STAGE" | awk '{print $1}')
 
@@ -66,7 +75,7 @@ Version: ${DEB_VERSION}
 Section: games
 Priority: optional
 Architecture: all
-Depends: ca-certificates
+Depends: ca-certificates, hicolor-icon-theme
 Recommends: default-jre | java8-runtime | java11-runtime | java17-runtime | java21-runtime, curl | wget
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: Creadores Program <creadores-program@users.noreply.github.com>
@@ -76,11 +85,21 @@ Description: CreadorCraft Adventure desktop client
  Uses system Java 8+ or downloads a Zulu FX 8 JRE on first start.
 EOF
 
+# Mantainer-scripts: hicolor-icon-theme garantiza index.theme (sin él GTK
+# ignora el directorio y el icono no aparece). update-icon-caches es el
+# disparador oficial de Debian (actualiza TODOS los temas); si no existe,
+# gtk-update-icon-cache. "-q" de update-desktop-database no existe: la
+# herramienta lo trataba como directorio y la base de datos de escritorio
+# no se llegaba a regenerar.
 cat > "$STAGE/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
-update-desktop-database -q /usr/share/applications 2>/dev/null || true
-gtk-update-icon-cache -q -t /usr/share/icons/hicolor 2>/dev/null || true
+update-desktop-database /usr/share/applications 2>/dev/null || true
+if command -v update-icon-caches >/dev/null 2>&1; then
+    update-icon-caches /usr/share/icons/hicolor 2>/dev/null || true
+else
+    gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor 2>/dev/null || true
+fi
 exit 0
 EOF
 chmod 755 "$STAGE/DEBIAN/postinst"
@@ -88,8 +107,12 @@ chmod 755 "$STAGE/DEBIAN/postinst"
 cat > "$STAGE/DEBIAN/postrm" <<'EOF'
 #!/bin/sh
 set -e
-update-desktop-database -q /usr/share/applications 2>/dev/null || true
-gtk-update-icon-cache -q -t /usr/share/icons/hicolor 2>/dev/null || true
+update-desktop-database /usr/share/applications 2>/dev/null || true
+if command -v update-icon-caches >/dev/null 2>&1; then
+    update-icon-caches /usr/share/icons/hicolor 2>/dev/null || true
+else
+    gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor 2>/dev/null || true
+fi
 exit 0
 EOF
 chmod 755 "$STAGE/DEBIAN/postrm"
@@ -120,6 +143,7 @@ BuildArch:      noarch
 AutoReqProv:    no
 
 Requires:       ca-certificates
+Requires:       hicolor-icon-theme
 Recommends:     java >= 1.8
 Recommends:     curl
 
@@ -136,14 +160,16 @@ cp -a %{_ccstage}/usr %{buildroot}/
 /usr/lib/creadorcraft
 /usr/bin/creadorcraft
 /usr/share/applications/creadorcraft-adventure.desktop
-/usr/share/icons/hicolor/256x256/apps/creadorcraft-adventure.png
+/usr/share/pixmaps/creadorcraft-adventure.png
+/usr/share/icons/hicolor/*/apps/creadorcraft-adventure.png
 
 %post
-update-desktop-database -q /usr/share/applications 2>/dev/null || :
-gtk-update-icon-cache -q -t /usr/share/icons/hicolor 2>/dev/null || :
+update-desktop-database /usr/share/applications 2>/dev/null || :
+gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor 2>/dev/null || :
 
 %postun
-update-desktop-database -q /usr/share/applications 2>/dev/null || :
+update-desktop-database /usr/share/applications 2>/dev/null || :
+gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor 2>/dev/null || :
 EOF
 
 # _rpmformat 4: rpm 6 (Ubuntu 26.04) genera por defecto paquetes v6 con

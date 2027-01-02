@@ -109,6 +109,7 @@
   "settings.net.persistence": "Local storage",
   "settings.net.cache": "Saved data",
   "settings.net.clearCache": "Clear local data",
+  "settings.net.discordRpc": "Discord Rich Presence",
   "settings.net.clearConfirm": "Clear every piece of data saved in this browser? Your settings, added servers and account session will be lost.",
   "settings.net.clearDone": "Local data cleared.",
   "settings.net.entries": "%s saved entries",

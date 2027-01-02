@@ -27,7 +27,7 @@ rm -rf "$APPDIR"
 install -d "$APPDIR/usr/bin" \
     "$APPDIR/usr/lib/creadorcraft" \
     "$APPDIR/usr/share/applications" \
-    "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+    "$APPDIR/usr/share/pixmaps"
 
 install -m 755 "$ROOT/packaging/linux/launcher.sh" "$APPDIR/usr/bin/creadorcraft"
 install -m 644 "$JAR" "$APPDIR/usr/lib/creadorcraft/CreadorCraft-Adventure-desktop.jar"
@@ -36,14 +36,28 @@ install -m 644 "$ROOT/packaging/linux/creadorcraft-adventure.desktop" \
 install -m 644 "$ROOT/packaging/linux/creadorcraft-adventure.desktop" \
     "$APPDIR/usr/share/applications/creadorcraft-adventure.desktop"
 
-ICON_SRC="$ROOT/web/assets/icon.png"
-if command -v convert >/dev/null 2>&1; then
-    convert "$ICON_SRC" -resize 256x256 "$APPDIR/creadorcraft-adventure.png"
-else
-    cp "$ICON_SRC" "$APPDIR/creadorcraft-adventure.png"
-fi
-cp "$APPDIR/creadorcraft-adventure.png" \
-    "$APPDIR/usr/share/icons/hicolor/256x256/apps/creadorcraft-adventure.png"
+# Iconos multi-tamaño del repo (packaging/linux/icons): el PNG de nivel
+# superior (el que appimagetool incrusta en el AppImage y usa como
+# .DirIcon) con tamaño EXACTO 256 — antes, sin ImageMagick, se copiaba
+# el icono fuente 1080x1080 y algunos lanzadores lo rechanzaban.
+# .DirIcon se materializa como ARCHIVO REAL (no symlink): algunos
+# generadores de miniaturas no siguen enlaces.
+# NOTA: el icono visible en el GESTOR DE ARCHIVOS depende del
+# thumbnailer del sistema (AppImageLauncher/libappimage); sin él GNOME
+# Files muestra el icono genérico para CUALQUIER AppImage.
+ICON_ROOT="$ROOT/packaging/linux/icons"
+install -m 644 "$ICON_ROOT/hicolor/256x256/apps/creadorcraft-adventure.png" \
+    "$APPDIR/creadorcraft-adventure.png"
+cp "$APPDIR/creadorcraft-adventure.png" "$APPDIR/.DirIcon"
+chmod 644 "$APPDIR/.DirIcon"
+install -m 644 "$ICON_ROOT/pixmaps/creadorcraft-adventure.png" \
+    "$APPDIR/usr/share/pixmaps/creadorcraft-adventure.png"
+for size in 16 24 32 48 64 96 128 256 512; do
+    install -d "$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps"
+    install -m 644 \
+        "$ICON_ROOT/hicolor/${size}x${size}/apps/creadorcraft-adventure.png" \
+        "$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps/creadorcraft-adventure.png"
+done
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
