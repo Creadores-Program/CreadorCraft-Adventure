@@ -1354,6 +1354,55 @@
         this._updateFullscreenBtn();
     };
 
+    /* ================= Enlaces externos (wrapper) ================= */
+
+    /* En el wrapper de escritorio el WebView no debe seguir un enlace
+     * externo: Java detecta la navegacion y aborta, pero hasta ahora
+     * "volvia" con una RECARGA de la pagina, perdiendo la partida (el
+     * estado del juego vive en el documento). Aqui el clic se
+     * intercepta ANTES de que el WebView navegue (fase de captura en
+     * document) y se le pide al puente de escritorio que lo abra en el
+     * navegador del sistema: la pagina ni se mueve.
+     * Sin puente (navegador, PWA, Android) no se intercepta nada y los
+     * enlaces funcionan como siempre; con un puente antiguo (sin
+     * openExternal) tampoco: que decida el listener de Java. */
+    CCAUI.prototype._initExternalLinks = function () {
+        var self = this;
+        function handleExternal(ev) {
+            var b = self._desktop();
+            if (!b) { return; }
+            if (typeof b.openExternal !== 'function') { return; }
+            /* ¿El clic cayo dentro de un <a>? (subir hasta el ancla) */
+            var el = ev && (ev.target || ev.srcElement);
+            var hops = 0;
+            while (el && hops < 8) {
+                if (el.nodeName === 'A' || el.nodeName === 'a') { break; }
+                el = el.parentNode;
+                hops++;
+            }
+            if (!el || (el.nodeName !== 'A' && el.nodeName !== 'a')) { return; }
+            if (typeof el.getAttribute !== 'function') { return; }
+            var href = el.getAttribute('href') || '';
+            /* Solo absolutos http(s): los relativos (assets/...) y las
+             * #anclas son navegacion interna del juego y no se tocan. */
+            if (!/^https?:/i.test(href)) { return; }
+            /* Enlaces a nuestro propio sitio: navegacion normal. */
+            var base = '';
+            try {
+                base = window.location.protocol + '//' + window.location.host;
+            } catch (e1) { base = ''; }
+            if (base && href.indexOf(base) === 0) { return; }
+            /* Externo: frenar la navegacion del WebView y abrir fuera. */
+            preventDefault(ev);
+            try { b.openExternal(href); } catch (e2) { /* silencio seguro */ }
+        }
+        if (window.document.addEventListener) {
+            window.document.addEventListener('click', handleExternal, true);
+        } else if (window.document.attachEvent) {
+            window.document.attachEvent('onclick', handleExternal);
+        }
+    };
+
     /* ================= Init ================= */
 
     CCAUI.prototype.init = function () {
@@ -1430,6 +1479,9 @@
         /* Utilidades globales */
         this._initOrientation();
         this._initFullscreen();
+
+        /* Enlaces externos por el puente del wrapper (sin recarga). */
+        this._initExternalLinks();
 
         /* Reajuste responsivo: al girar/redimensionar la ventana. */
         on(window, 'resize', function () { self._relayout(); });

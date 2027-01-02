@@ -41,10 +41,17 @@ public class MainActivity extends Application {
 
         /* Puente de escritorio (pantalla completa desde la web: el WebView
          * NO implementa la API JS de fullscreen y el boton de la web quedaba
-         * muerto) y puente de audio nativo (el WebView de JavaFX 8 no
-         * reproduce <audio>/<video>: clic y musica suenan por MediaPlayer). */
+         * muerto; y enlaces externos: los abre el navegador del sistema sin
+         * que el WebView navegue) y puente de audio nativo (el WebView de
+         * JavaFX 8 no reproduce <audio>/<video>: clic y musica suenan por
+         * MediaPlayer). */
         try {
-            desktopBridge = new DesktopBridge(stage);
+            desktopBridge = new DesktopBridge(stage, new DesktopBridge.ExternalOpener() {
+                @Override
+                public void open(String url) {
+                    openExternalUrl(url);
+                }
+            });
         } catch (Throwable ignored) {
             desktopBridge = null;
         }
@@ -85,7 +92,7 @@ public class MainActivity extends Application {
         });
 
         String lang = java.util.Locale.getDefault().getLanguage();
-        String code = (lang != null && (lang.startsWith("es") || lang.startsWith("pt") || lang.startsWith("it") || lang.startsWith("fr")))
+        final String code = (lang != null && (lang.startsWith("es") || lang.startsWith("pt") || lang.startsWith("it") || lang.startsWith("fr")))
             ? lang.substring(0, 2).toLowerCase(java.util.Locale.US)
             : "en";
         String osName = System.getProperty("os.name", "PC");
@@ -94,15 +101,36 @@ public class MainActivity extends Application {
             + "; CreadorCraft Launcher) AppleWebKit/537.36 (KHTML, like Gecko) "
             + "Chrome/120.0.0.0 Safari/537.36 CreadorCraftLauncher/1.0 (PC)");
 
-        /* Navegacion externa: solo nuestra web dentro del WebView. */
+        /* Navegacion externa: solo nuestra web dentro del WebView.
+         *
+         * La ruta NORMAL es la web: 10-ui.js intercepta el clic del
+         * enlace en fase de captura y llama a ccaDesktop.openExternal
+         * sin dejar que el WebView navegue (la partida ni se entera).
+         * Este listener es la RED DE SEGURIDAD (redirecciones JS,
+         * enlaces que escapen al interceptor): ANTES "volvia" con
+         * engine.load(oldUrl), una RECARGA completa que reiniciaba el
+         * juego de cero (el estado de la partida vive en el documento).
+         * Ahora se CANCELA la navegacion en curso: la carga se aborta y
+         * el documento actual queda intacto. Solo si la carga externa
+         * llego a comprometerse (cancel demasiado tarde) se recupera
+         * volviendo a la portada del idioma: alli ya no habia partida
+         * que salvar. */
         engine.locationProperty().addListener((obs, oldUrl, newUrl) -> {
             if (newUrl == null || newUrl.isEmpty() || newUrl.startsWith("about:blank")) {
                 return;
             }
             if (!newUrl.startsWith(URL_BASE)) {
                 Platform.runLater(() -> {
-                    if (oldUrl != null && oldUrl.startsWith(URL_BASE)) {
-                        engine.load(oldUrl);
+                    try {
+                        engine.getLoadWorker().cancel();
+                    } catch (Throwable ignored) {
+                    }
+                    String now = engine.getLocation();
+                    if (now != null && !now.startsWith(URL_BASE)
+                            && !now.startsWith("about:blank")) {
+                        /* Dano ya hecho (la carga se comprometio): al
+                         * menos devolver el juego al jugador. */
+                        engine.load(URL_BASE + "/" + code);
                     }
                     openExternalUrl(newUrl);
                 });

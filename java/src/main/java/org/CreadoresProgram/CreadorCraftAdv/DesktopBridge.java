@@ -1,5 +1,7 @@
 package org.CreadoresProgram.CreadorCraftAdv;
 
+import java.net.URI;
+
 import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
@@ -34,13 +36,23 @@ import javafx.stage.Stage;
  */
 public final class DesktopBridge {
 
+    /**
+     * Destino de las URLs externas: MainActivity las abre en el
+     * navegador del sistema (Desktop.browse).
+     */
+    public interface ExternalOpener {
+        void open(String url);
+    }
+
     private final Stage stage;
+    private final ExternalOpener opener;
 
     /** Estado espejo de stage.fullScreenProperty (lectura desde cualquier hilo). */
     private volatile boolean fullscreen;
 
-    public DesktopBridge(final Stage stage) {
+    public DesktopBridge(final Stage stage, final ExternalOpener opener) {
         this.stage = stage;
+        this.opener = opener;
         this.fullscreen = stage.isFullScreen();
         stage.fullScreenProperty().addListener(new ChangeListener<Boolean>() {
             @Override
@@ -87,6 +99,38 @@ public final class DesktopBridge {
                     stage.setFullScreen(!stage.isFullScreen());
                 } catch (Throwable ignored) {
                 }
+            }
+        });
+        return true;
+    }
+
+    /**
+     * Abre un enlace externo en el navegador del sistema. La web
+     * intercepta los clics en enlaces externos y llama aqui: el WebView
+     * NO navega y la partida sigue viva (antes la navegacion abortaba
+     * en Java con una RECARGA de la pagina que perdia el juego).
+     *
+     * <p>Seguridad: la superficie expuesta a JS se valida sola — solo
+     * http/https (nunca file:, jar: ni otros esquemas), aunque la URL
+     * solo pueda venir de un atributo href de la propia pagina.
+     */
+    public boolean openExternal(final String url) {
+        if (opener == null || url == null || url.isEmpty()) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(url);
+            String scheme = uri.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                return false;
+            }
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+        runOnFx(new Runnable() {
+            @Override
+            public void run() {
+                opener.open(url);
             }
         });
         return true;
