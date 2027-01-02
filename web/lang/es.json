@@ -128,6 +128,7 @@
   "settings.about.links": "Enlaces oficiales",
   "settings.about.github": "Repositorio en GitHub",
   "settings.about.discord": "Discord oficial",
+  "settings.about.fdroid": "Repo de F-Droid",
   "settings.about.donations": "Donaciones",
   "settings.about.donationsText": "Todas las donaciones se destinan íntegramente a mejorar el juego, mantener el servidor oficial, publicar el juego en plataformas oficiales y beneficiar al proyecto. CreadorCraft Adventure nunca pondrá anuncios molestos para financiarse.",
   "settings.net.authState": "Servicio de cuentas (auth)",
