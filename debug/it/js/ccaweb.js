@@ -3042,10 +3042,12 @@
      *  puente window.discordRpc del wrapper existe. La deteccion se
      *  repite en cada sync (cache positiva en el propio CCADiscord):
      *  la inyeccion llega tras SUCCEEDED, posiblemente despues de abrir
-     *  Configuracion por primera vez. */
+     *  Configuracion por primera vez. El estado bajo el interruptor
+     *  distingue conectado / detectado / sin Discord. */
     CCAUI.prototype._syncDiscordRow = function () {
         var label = $('discord-rpc-label');
         var row = $('discord-rpc-row');
+        var state = $('discord-rpc-state');
         var btn = $('btn-discord-toggle');
         if (!label || !row || !btn) { return; }
         var supported = !!(CCAW.discord && CCAW.discord.isSupported());
@@ -3053,10 +3055,21 @@
         try {
             label.style.display = show;
             row.style.display = show;
+            if (state) { state.style.display = show; }
         } catch (e) { /* estilos bloqueados: fila queda como este */ }
         if (supported) {
             this._setText(btn,
                 this._onOff(CCAW.theme.settings.discordRpc !== false));
+            if (state) {
+                var map = {
+                    connected: 'settings.net.rpcConnected',
+                    detected: 'settings.net.rpcDetected',
+                    disabled: 'settings.net.rpcOff',
+                    missing: 'settings.net.rpcMissing'
+                };
+                var st = CCAW.discord.status();
+                this._setText(state, this.str(map[st] || 'settings.net.rpcMissing'));
+            }
         }
     };
 
@@ -4904,6 +4917,21 @@
      *  barata y repetible — la inyeccion puede llegar tarde). */
     CCADiscord.prototype.isSupported = function () {
         return !!this._bridge();
+    };
+
+    /** Estado legible para Configuracion (diagnostico en vivo):
+     *  'unsupported' sin puente | 'connected' handshake hecho |
+     *  'disabled' pref desactivada | 'detected' Discord presente sin
+     *  conectar | 'missing' sin Discord local (se reconecta solo). */
+    CCADiscord.prototype.status = function () {
+        var b = this._bridge();
+        if (!b) { return 'unsupported'; }
+        var conn = false, avail = false;
+        try { conn = !!b.isConnected(); } catch (e1) { conn = false; }
+        if (conn) { return 'connected'; }
+        if (!this._enabled) { return 'disabled'; }
+        try { avail = !!b.isAvailable(); } catch (e2) { avail = false; }
+        return avail ? 'detected' : 'missing';
     };
 
     /**
