@@ -1788,6 +1788,27 @@
     /** URL ABSOLUTA para el puente nativo (Java descarga por HTTP).
      *  Truco del <a> (resuelve como el navegador) con respaldo manual
      *  que resuelve segmentos '../' en ES3 puro. */
+    /** URL para el PUENTE NATIVO: si el puente declara mediaKind() (p. ej.
+     *  "mp3" en el wrapper JavaFX, cuyo MediaPlayer NO reproduce OGG
+     *  Vorbis), se usan las URLs .mp3 del config (audioMenuMp3 /
+     *  audioClickMp3). El puente de Android no implementa mediaKind y
+     *  sigue recibiendo sus .ogg de siempre. */
+    CCAAudio.prototype._bridgeUrl = function (which) {
+        var cfg = CCAW.config || {};
+        var kind = '';
+        var b = this._bridgeCache;
+        try {
+            if (b && typeof b.mediaKind === 'function') {
+                kind = b.mediaKind();
+            }
+        } catch (e) { kind = ''; }
+        if (kind === 'mp3') {
+            var u = which === 'click' ? cfg.audioClickMp3 : cfg.audioMenuMp3;
+            if (u) { return u; }
+        }
+        return this._audioUrl(which);
+    };
+
     CCAAudio.prototype._absUrl = function (u) {
         if (!u) { return u; }
         if (u.indexOf('://') > 0) { return u; }   /* ya absoluta */
@@ -1837,8 +1858,8 @@
             this._bridgeCache = b;
             /* Precarga del clic (pequeño) para que suene ya desde el
              * primer toque aunque la música siga descargándose. */
-            try { b.preload(this._absUrl(this._audioUrl('click'))); } catch (e2) { }
-            try { b.preload(this._absUrl(this._audioUrl('menu'))); } catch (e3) { }
+            try { b.preload(this._absUrl(this._bridgeUrl('click'))); } catch (e2) { }
+            try { b.preload(this._absUrl(this._bridgeUrl('menu'))); } catch (e3) { }
         }
         return b;
     };
@@ -1893,7 +1914,7 @@
             if (self._muted()) { return; }
             var r = 0;
             try {
-                r = bridge.playClick(self._absUrl(self._audioUrl('click')),
+                r = bridge.playClick(self._absUrl(self._bridgeUrl('click')),
                                      self._vol('clickVol'));
             } catch (e) { r = 0; }
             if (r === 1 || r === 2) { return; }   /* sonó o descargará */
@@ -2011,7 +2032,7 @@
             this.menuFading = false;
             var r = 0;
             try {
-                r = bridge.playMusic(this._absUrl(this._audioUrl('menu')),
+                r = bridge.playMusic(this._absUrl(this._bridgeUrl('menu')),
                                      this._vol('musicVol'));
             } catch (e) { r = 0; }
             if (r === 1 || r === 2) {
@@ -2215,6 +2236,7 @@
             clickVol: DEFAULTS.clickVol,
             muteAll: false,      /* silencio total (música + clics) */
             cinematics: true,    /* cinemáticas de fondo de los menús */
+            discordRpc: true,    /* Rich Presence (solo wrapper de escritorio) */
             wsMode: 'auto'       /* 'auto' (cadena con respaldo) | 'native' */
         };
         this.colorInputSupported = false;
@@ -2248,7 +2270,8 @@
     CCATheme.prototype._valid = function (k) {
         return k === 'frame' || k === 'button' || k === 'ent' ||
                k === 'music' || k === 'musicVol' || k === 'clickVol' ||
-               k === 'muteAll' || k === 'cinematics' || k === 'wsMode';
+               k === 'muteAll' || k === 'cinematics' || k === 'discordRpc' ||
+               k === 'wsMode';
     };
 
     CCATheme.prototype._sanitize = function (k, v) {
@@ -2261,6 +2284,7 @@
             return n;
         }
         if (k === 'muteAll' || k === 'cinematics') { return v === 'true' ? true : false; }
+        if (k === 'discordRpc') { return v === 'false' ? false : true; }
         if (k === 'wsMode') { return v === 'native' ? 'native' : 'auto'; }
         return this.validHex(v) ? this.normalizeHex(v) : DEFAULTS[k];
     };
@@ -2395,6 +2419,7 @@
                     ' musicVol:' + s.musicVol + ' clickVol:' + s.clickVol +
                     ' muteAll:' + (s.muteAll ? 'true' : 'false') +
                     ' cinematics:' + (s.cinematics ? 'true' : 'false') +
+                    ' discordRpc:' + ((s.discordRpc !== false) ? 'true' : 'false') +
                     ' wsMode:' + s.wsMode;
         CCAW.store.set('settings', value);
     };
@@ -2958,6 +2983,10 @@
         /* Pantalla completa (estado + botón visible solo en ventana). */
         this._syncFsRow();
 
+        /* Rich Presence de Discord: fila visible SOLO si el puente del
+         * wrapper existe (en navegador/Android no hay nada que decidir). */
+        this._syncDiscordRow();
+
         /* WebSocket: constructor disponible + conexión. */
         var wsEl = $('ws-state');
         if (wsEl) {
@@ -3006,6 +3035,28 @@
             var wst = CCAW.auth.wakeState;
             this._setText(authEl,
                 wakeMap[wst] ? this.str(wakeMap[wst]) : '\u2014');
+        }
+    };
+
+    /** Fila de Discord (Red y almacenamiento): visible SOLO cuando el
+     *  puente window.discordRpc del wrapper existe. La deteccion se
+     *  repite en cada sync (cache positiva en el propio CCADiscord):
+     *  la inyeccion llega tras SUCCEEDED, posiblemente despues de abrir
+     *  Configuracion por primera vez. */
+    CCAUI.prototype._syncDiscordRow = function () {
+        var label = $('discord-rpc-label');
+        var row = $('discord-rpc-row');
+        var btn = $('btn-discord-toggle');
+        if (!label || !row || !btn) { return; }
+        var supported = !!(CCAW.discord && CCAW.discord.isSupported());
+        var show = supported ? '' : 'none';
+        try {
+            label.style.display = show;
+            row.style.display = show;
+        } catch (e) { /* estilos bloqueados: fila queda como este */ }
+        if (supported) {
+            this._setText(btn,
+                this._onOff(CCAW.theme.settings.discordRpc !== false));
         }
     };
 
@@ -3170,6 +3221,17 @@
             var st = CCAW.theme.settings;
             st.wsMode = (st.wsMode === 'native') ? 'auto' : 'native';
             CCAW.theme.persist();
+            this._syncSettingsUI();
+        });
+
+        /* Rich Presence de Discord: solo visible con puente (fila oculta
+         * por _syncDiscordRow en navegador/Android). El ajuste se persiste
+         * como el resto y se aplica en vivo (14-discord.js). */
+        this.bindBtn('btn-discord-toggle', function () {
+            var st = CCAW.theme.settings;
+            st.discordRpc = !(st.discordRpc !== false);
+            CCAW.theme.persist();
+            if (CCAW.discord) { CCAW.discord.setEnabled(st.discordRpc); }
             this._syncSettingsUI();
         });
 
@@ -3607,7 +3669,30 @@
 
     /* ================= Pantalla completa condicional ================= */
 
+    /* Puente del wrapper de escritorio (window.ccaDesktop, MainActivity
+     * JavaFX): el WebView de JavaFX 8 NO implementa la API JS de pantalla
+     * completa (requestFullscreen no existe), asi que el boton no hacia
+     * nada dentro del wrapper. Cache SOLO positiva: sin puente (navegador,
+     * PWA, Android) todo sigue por la API estandar. */
+    CCAUI.prototype._desktop = function () {
+        if (this._desktopCache) { return this._desktopCache; }
+        var b = null;
+        try {
+            var o = window.ccaDesktop;
+            if (o && typeof o.isFullscreen === 'function' &&
+                typeof o.setFullscreen === 'function') {
+                b = o;
+            }
+        } catch (e) { b = null; }
+        if (b) { this._desktopCache = b; }
+        return b;
+    };
+
     CCAUI.prototype._isFullscreen = function () {
+        var desk = this._desktop();
+        if (desk) {
+            try { return !!desk.isFullscreen(); } catch (e) { /* abajo */ }
+        }
         var d = window.document;
         if (d.fullscreenElement || d.webkitFullscreenElement ||
             d.mozFullScreenElement || d.msFullscreenElement) { return true; }
@@ -3632,6 +3717,14 @@
     };
 
     CCAUI.prototype._requestFullscreen = function () {
+        var desk = this._desktop();
+        if (desk) {
+            /* Wrapper JavaFX: la ventana del STAGE, no el documento. */
+            var want = !this._isFullscreen();
+            try { desk.setFullscreen(want); } catch (e) { /* ignorado */ }
+            this._updateFullscreenBtn();
+            return;
+        }
         var el = window.document.documentElement;
         var req = el.requestFullscreen || el.webkitRequestFullscreen ||
                   el.mozRequestFullScreen || el.msRequestFullscreen ||
@@ -4690,6 +4783,11 @@
  *     mas reciente); las entradas a partida (setServer) van INMEDIATAS.
  *   - CICLO DE VIDA: beforeunload/pagehide limpian la presencia; al
  *     arrancar se anuncia 'menus'.
+ *   - PREFERENCIA DEL JUGADOR (settings.discordRpc, ajustes > Red y
+ *     almacenamiento): fila visible SOLO con puente (isSupported);
+ *     desactivar limpia la presencia y encola nada; reactivar reenvia
+ *     el estado logico vigente. El puente Java sobrevive a recargas:
+ *     el ajuste se re-aplica al arrancar (init).
  */
 (function (window) {
     'use strict';
@@ -4708,7 +4806,9 @@
         this._bridgeCache = null;
         this._last = null;     /* ultimo payload DESPACHADO (dedup) */
         this._pending = null;  /* payload esperando al debounce */
+        this._current = null;  /* estado LOGICO actual (seguira actualizando deshabilitado) */
         this._timer = null;
+        this._enabled = true;  /* preferencia del jugador (settings.discordRpc) */
     }
 
     /** Clave i18n del idioma de la pagina (localizacion estatica). */
@@ -4762,9 +4862,13 @@
         }
     };
 
-    /** Encola con debounce (menus). Latest-wins: rafagas -> 1 envio. */
+    /** Encola con debounce (menus). Latest-wins: rafagas -> 1 envio.
+     *  Deshabilitado: solo se recuerda el estado logico (_current) para
+     *  reanudarlo si el jugador reactiva la presencia. */
     CCADiscord.prototype._push = function (payload) {
         var self = this;
+        this._current = payload;
+        if (!this._enabled) { return; }
         this._pending = payload;
         if (this._samePayload(payload, this._last)) {
             /* Sin cambios reales: no molestar a Discord y cancelar
@@ -4785,6 +4889,8 @@
 
     /** Envio INMEDIATO (entrar a partida): transicion significativa. */
     CCADiscord.prototype._pushNow = function (payload) {
+        this._current = payload;
+        if (!this._enabled) { return; }
         this._cancelTimer();
         this._pending = null;
         if (this._samePayload(payload, this._last)) { return; }
@@ -4792,6 +4898,36 @@
     };
 
     /* ================= API publica ================= */
+
+    /** ¿Existe el puente window.discordRpc del wrapper? (Configuracion
+     *  muestra la fila de Discord solo cuando esto es true; deteccion
+     *  barata y repetible — la inyeccion puede llegar tarde). */
+    CCADiscord.prototype.isSupported = function () {
+        return !!this._bridge();
+    };
+
+    /**
+     * Preferencia del jugador (ajustes > Red y almacenamiento):
+     * activar/desactivar el Rich Presence. Desactivar limpia la
+     * presencia actual; reactivar reenvia el estado logico vigente
+     * (menus o servidor) sin esperar al proximo cambio de pantalla.
+     */
+    CCADiscord.prototype.setEnabled = function (enable) {
+        this._enabled = !!enable;
+        var b = this._bridge();
+        if (!b) { return; }
+        if (!this._enabled) {
+            this._cancelTimer();
+            this._pending = null;
+            /* El puente de Java deshabilita el cliente y limpia la
+             * presencia atomica (DiscordRpcBridge.setEnabled). */
+            try { b.setEnabled(false); } catch (e) { /* silencio seguro */ }
+        } else {
+            try { b.setEnabled(true); } catch (e) { /* silencio seguro */ }
+            var cur = this._current;
+            if (cur) { this._dispatch(cur); }
+        }
+    };
 
     /** Estado 1: en menus (sin invitacion ni direccion). */
     CCADiscord.prototype.menus = function () {
@@ -4857,9 +4993,20 @@
         }
     };
 
-    /** Arranque: presencia inicial de menus + limpieza al cerrar. */
+    /** Arranque: preferencia persistida (settings.discordRpc), presencia
+     *  inicial de menus + limpieza al cerrar. */
     CCADiscord.prototype.init = function () {
         var self = this;
+        var st = CCAW.theme && CCAW.theme.settings;
+        this._enabled = !(st && st.discordRpc === false);
+        if (!this._enabled) {
+            /* Alinea un puente recien inyectado (objeto Java nuevo) con
+             * la preferencia guardada; no hay presencia que limpiar. */
+            var b = this._bridge();
+            if (b) {
+                try { b.setEnabled(false); } catch (e) { /* silencio */ }
+            }
+        }
         on(window, 'beforeunload', function () { self.clear(); });
         on(window, 'pagehide', function () { self.clear(); });
         this.menus();
