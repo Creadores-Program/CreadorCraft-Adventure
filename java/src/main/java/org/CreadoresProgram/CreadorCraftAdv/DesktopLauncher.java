@@ -115,10 +115,14 @@ public final class DesktopLauncher {
         }
 
         /* 3) Cache LEGADO (Zulu FX completo de versiones anteriores):
-         *    los jugadores que ya lo tienen siguen arrancando al instante. */
-        File legacy = findCachedJdk();
-        if (legacy != null && relaunchWithJdk(legacy, args)) {
-            return;
+         *    arranque instantaneo, pero SOLO si no hay paquete FX ya
+         *    instalado — el paquete pesa menos en disco y usarlo es lo
+         *    que permite reclamar los ~200 MB del Zulu completo. */
+        if (findCachedFxBundle() == null) {
+            File legacy = findCachedJdk();
+            if (legacy != null && relaunchWithJdk(legacy, args)) {
+                return;
+            }
         }
 
         /* 4) Java 8 actual sin JavaFX (Temurin 8, java de sistema):
@@ -128,7 +132,8 @@ public final class DesktopLauncher {
             if (bundle == null) {
                 if (!confirmSetup("<html><b>CreadorCraft Adventure</b><br><br>"
                         + "Se va a descargar e instalar el runtime del juego:<br>"
-                        + "\u2022 Runtime JavaFX: ~55 MB<br><br>"
+                        + "\u2022 Runtime JavaFX: ~55 MB (hasta ~106 MB si a\u00FAn "
+                        + "no hay paquete recortado publicado)<br><br>"
                         + "Se guardar\u00E1 en la carpeta indicada abajo "
                         + "(puedes cambiarla, p. ej. a un disco externo).</html>")) {
                     return;
@@ -138,6 +143,11 @@ public final class DesktopLauncher {
             }
             if (bundle != null) {
                 SetupUi.close();
+                /* El paquete FX verificado hace REDUNDANTE la cache del
+                 * Zulu FX completo (~200 MB extraidos) de versiones
+                 * anteriores: reclamar el espacio. Solo la nuestra, y
+                 * solo si el jugador no la fijo con CREADORCRAFT_JAVAFX_HOME. */
+                cleanupLegacyZuluCache();
                 if (relaunchWithFx(bundle, args)) {
                     return;
                 }
@@ -156,7 +166,8 @@ public final class DesktopLauncher {
                 if (!confirmSetup("<html><b>CreadorCraft Adventure</b><br><br>"
                         + "Se va a descargar e instalar el runtime del juego:<br>"
                         + "\u2022 Java 8 (Temurin): ~42 MB<br>"
-                        + "\u2022 Runtime JavaFX: ~55 MB<br><br>"
+                        + "\u2022 Runtime JavaFX: ~55 MB (hasta ~106 MB si a\u00FAn "
+                        + "no hay paquete recortado publicado)<br><br>"
                         + "Se guardar\u00E1 en la carpeta indicada abajo "
                         + "(puedes cambiarla, p. ej. a un disco externo).</html>")) {
                     return;
@@ -320,6 +331,29 @@ public final class DesktopLauncher {
         return new File(new File(System.getProperty("user.home", "."), ".creadorcraft"), "javafx-8");
     }
 
+    /**
+     * Borra la cache LEGADA del Zulu FX completo (~200 MB extraidos)
+     * cuando el paquete FX recortado ya esta verificado: era el peso
+     * duplicado que veian los jugadores que pasaron por la via antigua.
+     * Nunca toca un home fijado por el jugador con
+     * CREADORCRAFT_JAVAFX_HOME, y un fallo aqui no interrumpe nada
+     * (una version ANTIGUA del juego que la necesitara simplemente la
+     * volveria a descargar).
+     */
+    private static void cleanupLegacyZuluCache() {
+        try {
+            String explicit = getConfig("CREADORCRAFT_JAVAFX_HOME", "creadorcraft.javafx.home");
+            if (explicit != null && !explicit.isEmpty()) {
+                return; /* gestionada por el jugador */
+            }
+            File legacy = new File(cacheDir(), "jdk");
+            if (legacy.isDirectory()) {
+                deleteRecursively(legacy);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static File findCachedJdk() {
         String explicit = getConfig("CREADORCRAFT_JAVAFX_HOME", "creadorcraft.javafx.home");
         if (explicit != null && !explicit.isEmpty()) {
@@ -410,7 +444,8 @@ public final class DesktopLauncher {
         return null;
     }
 
-    /** Un paquete FX valido tiene jfxrt.jar y nativos (con .ready). */
+    /** Un paquete FX valido tiene jfxrt.jar, .ready y los nativos
+     *  criticos (glass para la ventana, WebKit para el WebView). */
     private static boolean isValidFxBundle(File dir) {
         if (dir == null || !new File(dir, ".ready").isFile()) {
             return false;
@@ -419,8 +454,22 @@ public final class DesktopLauncher {
             return false;
         }
         File natives = new File(dir, "natives");
-        return natives.isDirectory() && natives.listFiles() != null
-                && natives.listFiles().length > 0;
+        File[] files = natives.isDirectory() ? natives.listFiles() : null;
+        if (files == null || files.length == 0) {
+            return false;
+        }
+        boolean hasGlass = false;
+        boolean hasWebKit = false;
+        for (File f : files) {
+            String n = f.getName().toLowerCase(Locale.ROOT);
+            if (n.contains("glass")) {
+                hasGlass = true;
+            }
+            if (n.contains("webkit")) {
+                hasWebKit = true;
+            }
+        }
+        return hasGlass && hasWebKit;
     }
 
     /** URLs del paquete FX: override CREADORCRAFT_FX_URLS o la release. */
@@ -494,6 +543,14 @@ public final class DesktopLauncher {
                 }
                 deleteRecursively(target);
             }
+            /* Sin bundle publicable (p. ej. todavia NO hay releases con
+             * los assets ccafx8): ensamblarlo localmente desde el Zulu
+             * FX. Descarga mas grande (~106 MB) pero SOLO UNA vez y sin
+             * dejar el JRE completo (~200 MB) en disco. */
+            File assembled = assembleFxBundleFromZulu(platform, cache, target);
+            if (assembled != null) {
+                return assembled;
+            }
             return null;
         } catch (Throwable ignored) {
             return null;
@@ -501,6 +558,126 @@ public final class DesktopLauncher {
             deleteRecursively(staging);
             deleteRecursively(archive);
             closeQuietly(lock);
+        }
+    }
+
+    /**
+     * FALLBACK cuando el paquete FX no esta publicado (el repositorio
+     * puede no tener releases todavia): descargar un Zulu FX (los
+     * mismos candidatos de la via legada), extraerlo y RECORTARLO al
+     * formato del paquete ccafx8 — jfxrt.jar + natives/ con solo los
+     * nativos de JavaFX (sin avplugin/ffmpeg: el juego reproduce MP3,
+     * que gstreamer-lite decodifica solo). El JRE completo (~200 MB
+     * extraidos) se descarta: solo queda el recorte (~157 MB, con el
+     * jfxwebkit sin stripar) y las siguientes ejecuciones no descargan
+     * nada. Cuando haya un release con los assets ccafx8 (recortados y
+     * stripados por el CI, ~55 MB), esa via vuelve a ser la primera.
+     */
+    private static File assembleFxBundleFromZulu(Platform platform, File cache, File target) {
+        File staging = new File(cache, ".assemble-" + System.nanoTime());
+        String suffix = platform.isZip() ? ".zip" : ".tar.gz";
+        File archive = new File(cache, ".assemble-arc-" + System.nanoTime() + suffix);
+        try {
+            for (String url : resolveUrls(platform)) {
+                SetupUi.beginStep("Descargando runtime JavaFX (espejo completo, solo esta vez)...", -1L);
+                if (!download(url, archive)
+                        || !verifyChecksum(archive, "CREADORCRAFT_JAVAFX_SHA256", "creadorcraft.javafx.sha256")) {
+                    deleteRecursively(archive);
+                    continue;
+                }
+                SetupUi.installing();
+                if (!extractArchive(archive, staging, platform.isZip())) {
+                    deleteRecursively(staging);
+                    deleteRecursively(archive);
+                    continue;
+                }
+                File jfxrtDir = findDirWithFile(staging, "jfxrt.jar");
+                File glassFile = findFirstFileNamed(staging, platform.glassNativeName());
+                if (jfxrtDir == null || glassFile == null) {
+                    deleteRecursively(staging);
+                    deleteRecursively(archive);
+                    continue;
+                }
+                deleteRecursively(target);
+                File nativesDir = new File(target, "natives");
+                if (!nativesDir.mkdirs()) {
+                    deleteRecursively(staging);
+                    deleteRecursively(archive);
+                    continue;
+                }
+                java.nio.file.Files.copy(
+                        new File(jfxrtDir, "jfxrt.jar").toPath(),
+                        new File(target, "jfxrt.jar").toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                copyFxNatives(glassFile.getParentFile(), nativesDir, platform);
+                writeMarker(target);
+                deleteRecursively(staging);
+                deleteRecursively(archive);
+                if (isValidFxBundle(target)) {
+                    return target;
+                }
+                deleteRecursively(target);
+            }
+            return null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            deleteRecursively(staging);
+            deleteRecursively(archive);
+        }
+    }
+
+    /** Busca recursivamente un archivo por nombre exacto. */
+    private static File findFirstFileNamed(File root, String fileName) {
+        if (root == null || !root.isDirectory() || fileName == null) {
+            return null;
+        }
+        File[] children = root.listFiles();
+        if (children == null) {
+            return null;
+        }
+        for (File child : children) {
+            if (child.isDirectory()) {
+                File found = findFirstFileNamed(child, fileName);
+                if (found != null) {
+                    return found;
+                }
+            } else if (fileName.equals(child.getName())) {
+                return child;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Copia los nativos de JavaFX del directorio del Zulu al bundle:
+     * por extension (.so/.dll/.dylib) excluyendo los avplugin/ffmpeg
+     * (contenedores extra que el juego no usa). El resto (glass, prism,
+     * decora, fuentes, iio, WebKit, media/gstreamer-lite) se conserva.
+     */
+    private static void copyFxNatives(File fromDir, File toDir, Platform platform) {
+        File[] children = fromDir.listFiles();
+        if (children == null) {
+            return;
+        }
+        String ext = platform.isZip() ? ".dll" : (platform == Platform.MACOS_X64 || platform == Platform.MACOS_ARM64 ? ".dylib" : ".so");
+        for (File child : children) {
+            String name = child.getName();
+            if (!child.isFile() || !name.toLowerCase(Locale.ROOT).endsWith(ext)) {
+                continue;
+            }
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (lower.contains("avplugin") || lower.contains("ffmpeg")) {
+                continue;
+            }
+            try {
+                java.nio.file.Files.copy(child.toPath(),
+                        new File(toDir, name).toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (Throwable ignored) {
+                /* un nativo que no se pueda copiar no debe tumbar el
+                 * bundle; isValidFxBundle exige los criticos */
+            }
         }
     }
 
@@ -568,7 +745,18 @@ public final class DesktopLauncher {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.inheritIO();
             Process process = pb.start();
+            /* Un relevo que muere AL INSTANTE no arranco nada: con el
+             * execvp de glibc, un binario corrupto (o vacio) se ejecuta
+             * como script de shell y sale en milisegundos con cualquier
+             * codigo — eso NO es el juego corriendo. El relevo legitimo
+             * (instalar + jugar) dura minutos; el que abre el navegador
+             * y sale tambien se trata como fallo para que el llamador
+             * pruebe la siguiente via antes de rendirse. */
+            long startedAt = System.currentTimeMillis();
             process.waitFor();
+            if (System.currentTimeMillis() - startedAt < 3000L) {
+                return false;
+            }
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -1319,7 +1507,18 @@ public final class DesktopLauncher {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.inheritIO();
             Process process = pb.start();
+            /* Un relevo que muere AL INSTANTE no arranco nada: con el
+             * execvp de glibc, un binario corrupto (o vacio) se ejecuta
+             * como script de shell y sale en milisegundos con cualquier
+             * codigo — eso NO es el juego corriendo. El relevo legitimo
+             * (instalar + jugar) dura minutos; el que abre el navegador
+             * y sale tambien se trata como fallo para que el llamador
+             * pruebe la siguiente via antes de rendirse. */
+            long startedAt = System.currentTimeMillis();
             process.waitFor();
+            if (System.currentTimeMillis() - startedAt < 3000L) {
+                return false;
+            }
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -1443,6 +1642,21 @@ public final class DesktopLauncher {
          */
         String adoptiumToken() {
             return adoptiumToken;
+        }
+
+        /** Nombre exacto del nativo glass (para localizar el directorio
+         *  de nativos dentro de un Zulu extraido). */
+        String glassNativeName() {
+            switch (this) {
+                case WINDOWS_X86:
+                case WINDOWS_X64:
+                    return "glass.dll";
+                case MACOS_X64:
+                case MACOS_ARM64:
+                    return "libglass.dylib";
+                default:
+                    return "libglass.so";
+            }
         }
 
         static Platform detect() {
