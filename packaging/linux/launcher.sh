@@ -140,6 +140,49 @@ adoptium_suffix() {
     esac
 }
 
+# ---- Progreso simple cuando NO hay Java en el sistema ----
+# Caso "sin ningun Java": el JAR todavia no puede ejecutarse, asi que su
+# ventana de Setup no existe todavia. Aqui un aviso minimo con zenity
+# (Linux) u osascript (macOS); sin ellos, silencio como siempre. Cuando
+# SI hay algun Java >= 8, este script arranca el JAR y toda la descarga
+# la muestra la propia ventana de Setup del JAR (SetupUi, con porcentaje
+# y carpeta elegible).
+UI_PROG_PID=""
+UI_PROG_FIFO=""
+
+ui_progress_start() {
+    _text="$1"
+    UI_PROG_PID=""
+    UI_PROG_FIFO=""
+    if command -v zenity >/dev/null 2>&1; then
+        UI_PROG_FIFO="$JRE8_CACHE/.ui-$$"
+        rm -f "$UI_PROG_FIFO" 2>/dev/null
+        mkfifo "$UI_PROG_FIFO" 2>/dev/null || UI_PROG_FIFO=""
+        if [ -n "$UI_PROG_FIFO" ]; then
+            zenity --progress --pulsate --no-cancel \
+                --title="CreadorCraft Adventure - Setup" \
+                --text="$_text" < "$UI_PROG_FIFO" >/dev/null 2>&1 &
+            UI_PROG_PID=$!
+            # Mantener el FIFO abierto: zenity vive hasta que cerramos fd 9.
+            exec 9>"$UI_PROG_FIFO" 2>/dev/null || UI_PROG_PID=""
+        fi
+    elif command -v osascript >/dev/null 2>&1; then
+        osascript -e "display dialog \"$_text\" with title \"CreadorCraft Adventure - Setup\" buttons {\"\"} default button \"\" giving up after 600" >/dev/null 2>&1 &
+        UI_PROG_PID=$!
+    fi
+}
+
+ui_progress_stop() {
+    [ -n "$UI_PROG_PID" ] || return 0
+    exec 9>&- 2>/dev/null
+    kill "$UI_PROG_PID" 2>/dev/null
+    wait "$UI_PROG_PID" 2>/dev/null
+    UI_PROG_PID=""
+    [ -n "$UI_PROG_FIFO" ] && rm -f "$UI_PROG_FIFO" 2>/dev/null
+    UI_PROG_FIFO=""
+    return 0
+}
+
 download_jre() {
     suffix=$(platform_suffix) || return 1
     mkdir -p "$JRE8_CACHE" 2>/dev/null || return 1
@@ -164,6 +207,8 @@ download_jre() {
     if find_cached_java >/dev/null 2>&1; then
         rc=0
     else
+        ui_progress_start "Descargando Java 8 (~45 MB)...
+El juego se abrirá automáticamente al terminar."
         # JRE 8 LIGERO sin JavaFX (el paquete FX lo resuelve el propio
         # JAR): Temurin via Adoptium donde existe, Zulu JRE plano como
         # respaldo (y via unica en macOS y Linux x86). ~40-45 MB.
@@ -227,6 +272,7 @@ download_jre() {
             fi
             rm -rf "$staging" "$archive"
         done
+        ui_progress_stop
     fi
     rm -rf "$staging" "$archive"
     rmdir "$lock" 2>/dev/null || true

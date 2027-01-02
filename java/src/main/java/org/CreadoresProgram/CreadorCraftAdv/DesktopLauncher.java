@@ -54,6 +54,14 @@ import java.util.zip.ZipInputStream;
  *   <li>Si todo falla, abre la web oficial en el navegador del sistema
  *       y termina sin excepciones visibles ni hilos colgados.</li>
  * </ol>
+ *
+ * <p>PANTALLA DE SETUP ({@link SetupUi}): antes de la primera descarga
+ * aparece una ventana "Descargando e Instalando Setup..." — que se va a
+ * instalar y con porcentaje de progreso — con la CARPETA donde guardar
+ * los runtimes, elegible (p. ej. un SSD externo) y persistida en
+ * {@code ~/.creadorcraft/setup.properties}. Cubre Temurin 8, el paquete
+ * FX y el Zulu FX completo; sin entorno grafico se degrada a lineas de
+ * progreso por consola con el mismo flujo.
  */
 public final class DesktopLauncher {
 
@@ -101,6 +109,7 @@ public final class DesktopLauncher {
 
         /* 2) Ya relanzamos con paquete FX y sigue sin verse: no insistir. */
         if (System.getProperty(FX_BUNDLE_PROP) != null) {
+            SetupUi.close();
             openBrowserFallback();
             return;
         }
@@ -117,22 +126,49 @@ public final class DesktopLauncher {
         if (isJava8()) {
             File bundle = findCachedFxBundle();
             if (bundle == null) {
+                if (!confirmSetup("<html><b>CreadorCraft Adventure</b><br><br>"
+                        + "Se va a descargar e instalar el runtime del juego:<br>"
+                        + "\u2022 Runtime JavaFX: ~55 MB<br><br>"
+                        + "Se guardar\u00E1 en la carpeta indicada abajo "
+                        + "(puedes cambiarla, p. ej. a un disco externo).</html>")) {
+                    return;
+                }
+                SetupUi.beginStep("Descargando runtime JavaFX...", -1L);
                 bundle = ensureFxBundle();
             }
-            if (bundle != null && relaunchWithFx(bundle, args)) {
-                return;
+            if (bundle != null) {
+                SetupUi.close();
+                if (relaunchWithFx(bundle, args)) {
+                    return;
+                }
             }
             /* El paquete fallo (sin release accesible, sin red): probar
              * el JRE completo de Zulu mas abajo. */
         } else {
             /* 5) Java moderno (o raro): hacerse con un Java 8 ligero. */
             File jre = findCachedJre8();
-            if (jre != null && !runningOn(jre) && relaunchWithJdk(jre, args)) {
-                return; /* dentro sera java 8 -> paso 4 -> paquete FX */
+            if (jre != null && !runningOn(jre)) {
+                SetupUi.close();
+                if (relaunchWithJdk(jre, args)) {
+                    return; /* dentro sera java 8 -> paso 4 -> paquete FX */
+                }
+            } else if (jre == null) {
+                if (!confirmSetup("<html><b>CreadorCraft Adventure</b><br><br>"
+                        + "Se va a descargar e instalar el runtime del juego:<br>"
+                        + "\u2022 Java 8 (Temurin): ~42 MB<br>"
+                        + "\u2022 Runtime JavaFX: ~55 MB<br><br>"
+                        + "Se guardar\u00E1 en la carpeta indicada abajo "
+                        + "(puedes cambiarla, p. ej. a un disco externo).</html>")) {
+                    return;
+                }
+                SetupUi.beginStep("Descargando Java 8 (Temurin)...", -1L);
+                jre = ensureTemurin8Jre();
             }
-            jre = ensureTemurin8Jre();
-            if (jre != null && relaunchWithJdk(jre, args)) {
-                return;
+            if (jre != null) {
+                SetupUi.close();
+                if (relaunchWithJdk(jre, args)) {
+                    return;
+                }
             }
         }
 
@@ -140,14 +176,111 @@ public final class DesktopLauncher {
          *    siempre. Cubre el caso "release inaccesible pero Azul no". */
         File jdkHome = findCachedJdk();
         if (jdkHome == null) {
+            if (!confirmSetup("<html><b>CreadorCraft Adventure</b><br><br>"
+                    + "Se va a descargar e instalar el runtime del juego:<br>"
+                    + "\u2022 Java 8 completo con JavaFX: ~106 MB<br><br>"
+                    + "Se guardar\u00E1 en la carpeta indicada abajo "
+                    + "(puedes cambiarla, p. ej. a un disco externo).</html>")) {
+                return;
+            }
+            SetupUi.beginStep("Descargando Java 8 completo (Zulu FX)...", -1L);
             jdkHome = downloadAndExtractJdk();
         }
-        if (jdkHome != null && relaunchWithJdk(jdkHome, args)) {
-            return;
+        if (jdkHome != null) {
+            SetupUi.close();
+            if (relaunchWithJdk(jdkHome, args)) {
+                return;
+            }
         }
 
         /* 7) Fallback final: navegador del sistema (sin dialogo ni error). */
+        SetupUi.close();
         openBrowserFallback();
+    }
+
+    /**
+     * Dialogo "Descargando e Instalando Setup..." antes de la primera
+     * descarga: muestra los componentes y la CARPETA donde guardarlos
+     * (elegible; se persiste en ~/.creadorcraft/setup.properties). Una
+     * sola confirmacion por proceso: el relevo relanzado hereda la marca
+     * creadorcraft.setup.confirmed y solo muestra el progreso.
+     *
+     * @return false si el jugador cancelo (ya se mostro el aviso con la
+     *         URL del navegador).
+     */
+    private static boolean confirmSetup(String messageHtml) {
+        if (!SetupUi.available()) {
+            return true; /* headless: como siempre, silencio */
+        }
+        if (SetupUi.confirmedByParent() || SetupUi.markedConfirmed()) {
+            return true;
+        }
+        SetupUi.Choice choice = SetupUi.confirm(messageHtml, effectiveBaseDir(), WEB_URL);
+        if (choice == null) {
+            return true; /* la UI no pudo mostrarse: seguir en consola */
+        }
+        if (!choice.install) {
+            return false; /* ya se mostro el aviso con la URL web */
+        }
+        SetupUi.markConfirmed();
+        if (choice.baseChanged && choice.baseDir != null) {
+            persistBaseDir(choice.baseDir);
+        }
+        return true;
+    }
+
+    /** Carpeta base efectiva de los runtimes (persistida o por defecto). */
+    static File effectiveBaseDir() {
+        String persisted = persistedBasePath();
+        if (persisted != null && !persisted.isEmpty()) {
+            return new File(persisted);
+        }
+        return new File(System.getProperty("user.home", "."), ".creadorcraft");
+    }
+
+    private static File setupPropsFile() {
+        return new File(new File(System.getProperty("user.home", "."), ".creadorcraft"),
+                "setup.properties");
+    }
+
+    private static String persistedBasePath() {
+        try {
+            File f = setupPropsFile();
+            if (!f.isFile()) {
+                return null;
+            }
+            java.util.Properties props = new java.util.Properties();
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            try {
+                props.load(in);
+            } finally {
+                in.close();
+            }
+            String base = props.getProperty("base");
+            return (base != null && !base.trim().isEmpty()) ? base.trim() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void persistBaseDir(File dir) {
+        try {
+            File f = setupPropsFile();
+            File parent = f.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                return;
+            }
+            java.util.Properties props = new java.util.Properties();
+            props.setProperty("base", dir.getAbsolutePath());
+            java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+            try {
+                props.store(out, "CreadorCraft Adventure - carpeta de runtimes elegida por el jugador");
+            } finally {
+                out.close();
+            }
+        } catch (Throwable ignored) {
+            /* Sin persistencia: esta ejecucion usa la carpeta igual. */
+        }
     }
 
     /* ================= JavaFX / MainActivity ================= */
@@ -171,12 +304,20 @@ public final class DesktopLauncher {
 
     /* ================= Cache / configuracion ================= */
 
+    /** Directorio de la cache LEGADA (Zulu FX completo). La carpeta
+     *  elegida por el jugador en la pantalla de Setup (persistida en
+     *  setup.properties) manda sobre el default; el env/prop explicito
+     *  manda sobre todo. */
     private static File cacheDir() {
         String override = getConfig("CREADORCRAFT_JAVAFX_CACHE", "creadorcraft.javafx.cache");
-        File dir = (override != null && !override.isEmpty())
-                ? new File(override)
-                : new File(new File(System.getProperty("user.home", "."), ".creadorcraft"), "javafx-8");
-        return dir;
+        if (override != null && !override.isEmpty()) {
+            return new File(override);
+        }
+        String persisted = persistedBasePath();
+        if (persisted != null && !persisted.isEmpty()) {
+            return new File(new File(persisted), "javafx-8");
+        }
+        return new File(new File(System.getProperty("user.home", "."), ".creadorcraft"), "javafx-8");
     }
 
     private static File findCachedJdk() {
@@ -239,11 +380,16 @@ public final class DesktopLauncher {
         }
     }
 
-    /** Raiz de los paquetes FX (~/.creadorcraft/fx8 por defecto). */
+    /** Raiz de los paquetes FX (~/.creadorcraft/fx8, o la carpeta
+     *  elegida por el jugador + /fx8). */
     private static File fxCacheDir() {
         String override = getConfig("CREADORCRAFT_FX_HOME", "creadorcraft.fx.home");
         if (override != null && !override.isEmpty()) {
             return new File(override);
+        }
+        String persisted = persistedBasePath();
+        if (persisted != null && !persisted.isEmpty()) {
+            return new File(new File(persisted), "fx8");
         }
         return new File(new File(System.getProperty("user.home", "."), ".creadorcraft"), "fx8");
     }
@@ -325,6 +471,7 @@ public final class DesktopLauncher {
                 if (!download(url, archive) || !verifyChecksum(archive, "CREADORCRAFT_FX_SHA256", "creadorcraft.fx.sha256")) {
                     continue;
                 }
+                SetupUi.installing();
                 if (!extractArchive(archive, staging, true)) {
                     deleteRecursively(staging);
                     continue;
@@ -408,6 +555,7 @@ public final class DesktopLauncher {
         File natives = new File(bundle, "natives");
         List<String> cmd = new ArrayList<String>();
         cmd.add(java.getAbsolutePath());
+        cmd.add("-D" + SetupUi.CONFIRM_PROP + "=1");
         cmd.add("-Djava.library.path=" + natives.getAbsolutePath());
         cmd.add("-D" + FX_BUNDLE_PROP + "=" + bundle.getAbsolutePath());
         cmd.add("-cp");
@@ -432,6 +580,10 @@ public final class DesktopLauncher {
         String override = getConfig("CREADORCRAFT_JRE8_HOME", "creadorcraft.jre8.home");
         if (override != null && !override.isEmpty()) {
             return new File(override);
+        }
+        String persisted = persistedBasePath();
+        if (persisted != null && !persisted.isEmpty()) {
+            return new File(new File(persisted), "jre8");
         }
         return new File(new File(System.getProperty("user.home", "."), ".creadorcraft"), "jre8");
     }
@@ -477,6 +629,7 @@ public final class DesktopLauncher {
                 if (!download(url, archive) || !verifyChecksum(archive, "CREADORCRAFT_JRE8_SHA256", "creadorcraft.jre8.sha256")) {
                     continue;
                 }
+                SetupUi.installing();
                 if (!extractArchive(archive, staging, platform.isZip())) {
                     deleteRecursively(staging);
                     continue;
@@ -582,6 +735,7 @@ public final class DesktopLauncher {
                     deleteRecursively(archive);
                     continue;
                 }
+                SetupUi.installing();
                 if (!extractArchive(archive, staging, platform.isZip())) {
                     deleteRecursively(staging);
                     deleteRecursively(archive);
@@ -636,8 +790,14 @@ public final class DesktopLauncher {
          * 8.98.0.201 (8u514) es el primario; 8.94.0.17 (8u492) el espejo.
          * Los JRE pesan ~80 MB (frente a ~160 MB del JDK). */
         String base = "https://cdn.azul.com/zulu/bin/";
+        /* JRE y luego JDK de dos builds: la extraccion es por contenido
+         * (find), asi que ambas variantes sirven; la lista tolera que
+         * Azul retire o un borde de CDN 404-e un artefacto concreto
+         * (visto en CI con el fx-jre linux_aarch64 de la 8u514). */
         urls.add(base + "zulu8.98.0.201-ca-fx-jre8.0.514-" + platform.zuluSuffix());
         urls.add(base + "zulu8.94.0.17-ca-fx-jre8.0.492-" + platform.zuluSuffix());
+        urls.add(base + "zulu8.98.0.201-ca-fx-jdk8.0.514-" + platform.zuluSuffix());
+        urls.add(base + "zulu8.94.0.17-ca-fx-jdk8.0.492-" + platform.zuluSuffix());
         return urls;
     }
 
@@ -664,6 +824,7 @@ public final class DesktopLauncher {
             if (expected > MAX_DOWNLOAD_BYTES) {
                 return false;
             }
+            SetupUi.expectTotal(expected);
             in = new BufferedInputStream(conn.getInputStream(), 65536);
             out = new BufferedOutputStream(new FileOutputStream(target), 65536);
             byte[] buf = new byte[65536];
@@ -675,6 +836,7 @@ public final class DesktopLauncher {
                     return false;
                 }
                 out.write(buf, 0, r);
+                SetupUi.progress(total);
             }
             out.flush();
             if (expected > 0 && total != expected) {
@@ -1137,6 +1299,7 @@ public final class DesktopLauncher {
         }
         List<String> cmd = new ArrayList<String>();
         cmd.add(java.getAbsolutePath());
+        cmd.add("-D" + SetupUi.CONFIRM_PROP + "=1");
         cmd.add("-Dcreadorcraft.javafx.home=" + jdkHome.getAbsolutePath());
         if (!classpath.isEmpty()) {
             cmd.add("-cp");

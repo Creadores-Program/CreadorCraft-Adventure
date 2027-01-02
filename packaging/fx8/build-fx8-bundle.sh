@@ -31,21 +31,65 @@ OUT="$3"
 MAX_BYTES="${CCAFX8_MAX_BYTES:-104857600}"   # 100 MB de techo de control
 
 BASE="https://cdn.azul.com/zulu/bin/"
-ARCHIVE_URL="${CCAFX8_SOURCE_URL:-$BASE/zulu8.98.0.201-ca-fx-jre8.0.514-$SUFFIX}"
+
+# Fuentes candidatas: dos builds x {JRE, JDK}. La extraccion localiza
+# jfxrt.jar y los nativos POR CONTENIDO, asi que JRE y JDK sirven igual.
+# La lista es tolerante a que Azul retire/reorganice un artefacto
+# concreto: en CI se vio un 404 TRANSITORIO de cdn.azul.com para
+# linux_aarch64 con la 8u514 (re-verificado despues: 206, application/
+# gzip, ~105 MB). Con una sola URL eso mataba el job; ahora se prueba
+# el siguiente candidato y, si toda la pasada falla, se reintenta la
+# lista completa tras una pausa (los 404 de borde de CDN se curan solos
+# en segundos).
+CANDIDATES=(
+    "zulu8.98.0.201-ca-fx-jre8.0.514-$SUFFIX"
+    "zulu8.94.0.17-ca-fx-jre8.0.492-$SUFFIX"
+    "zulu8.98.0.201-ca-fx-jdk8.0.514-$SUFFIX"
+    "zulu8.94.0.17-ca-fx-jdk8.0.492-$SUFFIX"
+)
+if [ -n "${CCAFX8_SOURCE_URL:-}" ]; then
+    # Override para pruebas locales (p. ej. file:///ruta/zulu.tar.gz).
+    CANDIDATES=("${CCAFX8_SOURCE_URL}")
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/x" "$WORK/$TAG/natives" "$(dirname "$OUT")"
 
-case "$SUFFIX" in
-    win_*.zip)
-        curl -fsSL --retry 3 -o "$WORK/src.zip" "$ARCHIVE_URL"
-        unzip -q "$WORK/src.zip" -d "$WORK/x"
-        ;;
-    *)
-        curl -fsSL --retry 3 -o "$WORK/src.tar.gz" "$ARCHIVE_URL"
-        tar -xzf "$WORK/src.tar.gz" -C "$WORK/x"
-        ;;
+FETCHED=""
+for attempt in 1 2; do
+    for cand in "${CANDIDATES[@]}"; do
+        case "$cand" in
+            http://*|https://*|file://*) url="$cand" ;;
+            *) url="$BASE$cand" ;;
+        esac
+        case "$cand" in
+            *.zip) out="$WORK/src.zip" ;;
+            *)     out="$WORK/src.tar.gz" ;;
+        esac
+        rm -f "$out"
+        # --retry-all-errors: cubre tambien los 404 transitorios de CDN
+        # (el --retry clasico solo reintenta errores de red y 5xx).
+        if curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors \
+                --connect-timeout 20 --max-time 900 -o "$out" "$url"; then
+            FETCHED="$out"
+            break
+        fi
+        echo "::warning::No se pudo descargar $url (pasada $attempt)" >&2
+    done
+    [ -n "$FETCHED" ] && break
+    if [ "$attempt" -eq 1 ]; then
+        echo "::warning::Ninguna fuente responde; reintentando en 15 s" >&2
+        sleep 15
+    fi
+done
+[ -n "$FETCHED" ] || { echo "ERROR: ninguna fuente Zulu FX disponible" >&2; exit 1; }
+
+# La extension del archivo YA descargado decide el extractor (el
+# override puede traer un .tar.gz aunque el sufijo sea de Windows).
+case "$FETCHED" in
+    *.zip) unzip -q "$FETCHED" -d "$WORK/x" ;;
+    *)     tar -xzf "$FETCHED" -C "$WORK/x" ;;
 esac
 
 # jfxrt.jar y el directorio de nativos (se localizan por contenido: la
@@ -84,8 +128,8 @@ case "$SUFFIX" in
         done
         ;;
     *)
-        for pat in libglass.so libglassgtk3.so libprism_*.so libdecora*.so \
-                   libjavafx_*.so libjfxmedia.so libjfxwebkit.so \
+        for pat in libglass.so libglassgtk3.so libglassgtk2.so libprism_*.so \
+                   libdecora*.so libjavafx_*.so libjfxmedia.so libjfxwebkit.so \
                    libgstreamer-lite.so libfxplugins.so; do
             for f in "$NATDIR"/$pat; do
                 [ -f "$f" ] && cp "$f" "$WORK/$TAG/natives/" || true

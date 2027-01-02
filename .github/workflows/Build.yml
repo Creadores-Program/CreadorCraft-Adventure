@@ -244,8 +244,10 @@ jobs:
 
   # ================= Runtime JavaFX 8 externo ("ccafx8") =================
   # Paquete recortado de JavaFX 8 (jfxrt.jar + nativos glass gtk3/prism/
-  # WebKit/media, sin gtk2 ni avplugin, ELF sin debug_info) extraido del
-  # Zulu FX que el propio job descarga. El launcher lo trae de la URL
+  # WebKit/media, sin avplugin, ELF sin debug_info) extraido del
+  # Zulu FX que el propio job descarga. La descarga prueba una LISTA de
+  # candidatos (jre/jdk x 8u514/8u492) con reintento de pasada completa:
+  # cdn.azul.com dio un 404 transitorio de linux_aarch64 en CI. El launcher lo trae de la URL
   # estable releases/latest/download/ccafx8-<tag>.zip y lo combina con
   # el Java 8 que ya exista (o con un JRE Temurin 8 de ~42 MB): la
   # primera ejecucion ya no baja un "Java 8 completo" (~106 MB) salvo
