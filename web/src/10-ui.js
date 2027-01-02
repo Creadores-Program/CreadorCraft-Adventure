@@ -598,10 +598,12 @@
      *  puente window.discordRpc del wrapper existe. La deteccion se
      *  repite en cada sync (cache positiva en el propio CCADiscord):
      *  la inyeccion llega tras SUCCEEDED, posiblemente despues de abrir
-     *  Configuracion por primera vez. */
+     *  Configuracion por primera vez. El estado bajo el interruptor
+     *  distingue conectado / detectado / sin Discord. */
     CCAUI.prototype._syncDiscordRow = function () {
         var label = $('discord-rpc-label');
         var row = $('discord-rpc-row');
+        var state = $('discord-rpc-state');
         var btn = $('btn-discord-toggle');
         if (!label || !row || !btn) { return; }
         var supported = !!(CCAW.discord && CCAW.discord.isSupported());
@@ -609,10 +611,21 @@
         try {
             label.style.display = show;
             row.style.display = show;
+            if (state) { state.style.display = show; }
         } catch (e) { /* estilos bloqueados: fila queda como este */ }
         if (supported) {
             this._setText(btn,
                 this._onOff(CCAW.theme.settings.discordRpc !== false));
+            if (state) {
+                var map = {
+                    connected: 'settings.net.rpcConnected',
+                    detected: 'settings.net.rpcDetected',
+                    disabled: 'settings.net.rpcOff',
+                    missing: 'settings.net.rpcMissing'
+                };
+                var st = CCAW.discord.status();
+                this._setText(state, this.str(map[st] || 'settings.net.rpcMissing'));
+            }
         }
     };
 

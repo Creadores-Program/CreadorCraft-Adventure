@@ -147,6 +147,21 @@
         return !!this._bridge();
     };
 
+    /** Estado legible para Configuracion (diagnostico en vivo):
+     *  'unsupported' sin puente | 'connected' handshake hecho |
+     *  'disabled' pref desactivada | 'detected' Discord presente sin
+     *  conectar | 'missing' sin Discord local (se reconecta solo). */
+    CCADiscord.prototype.status = function () {
+        var b = this._bridge();
+        if (!b) { return 'unsupported'; }
+        var conn = false, avail = false;
+        try { conn = !!b.isConnected(); } catch (e1) { conn = false; }
+        if (conn) { return 'connected'; }
+        if (!this._enabled) { return 'disabled'; }
+        try { avail = !!b.isAvailable(); } catch (e2) { avail = false; }
+        return avail ? 'detected' : 'missing';
+    };
+
     /**
      * Preferencia del jugador (ajustes > Red y almacenamiento):
      * activar/desactivar el Rich Presence. Desactivar limpia la

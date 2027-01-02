@@ -18,24 +18,43 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class DiscordRichPresenceClient implements Closeable {
 
-    /* Opcodes del IPC de Discord (especificacion oficial):
-     * 1 = Handshake, 2 = Frame (comandos), 3 = Close. Antes estaban
-     * desplazados (0/1/2): el servidor de Discord ignora un handshake
-     * con op 0 y la presencia nunca llegaba a mostrarse. */
-    private static final int OP_HANDSHAKE = 1;
-    private static final int OP_FRAME = 2;
-    private static final int OP_CLOSE = 3;
+    /* Opcodes del IPC de Discord (enum Opcode de la libreria oficial
+     * discord-rpc: Handshake=0, Frame=1, Close=2, Ping=3, Pong=4; igual
+     * en discord-presence, la libreria que usa Cinnabar en produccion).
+     * Un turno anterior los "corrigio" a 1/2/3 validando solo contra un
+     * servidor de prueba propio: el Discord REAL interpreta el primer
+     * frame como comando (cmd ausente) y la presencia nunca aparece. */
+    private static final int OP_HANDSHAKE = 0;
+    private static final int OP_FRAME = 1;
+    private static final int OP_CLOSE = 2;
+    private static final int OP_PING = 3;
+    private static final int OP_PONG = 4;
+
+    /** Espera maxima del READY tras el handshake (la lib oficial lo lee
+     *  en su bucle; aqui se espera acotado sondeando available()). */
+    private static final long HANDSHAKE_TIMEOUT_MS = 10000L;
+
+    /** Ciclo del demonio: reintento de conexion + drenaje de Pings. */
+    private static final long KEEPALIVE_PERIOD_SECONDS = 15L;
 
     private final String applicationId;
     private final AtomicBoolean enabled = new AtomicBoolean(true);
     private final AtomicBoolean connected = new AtomicBoolean(false);
     private final AtomicInteger nonceCounter = new AtomicInteger(1);
+
+    /** Ultimo SET_ACTIVITY despachado: se REENVIA tras cada reconexion
+     *  (si Discord se reinicia, la web no vuelve a mandar nada porque
+     *  su dedup ve el mismo payload — leccion de Cinnabar: la "epoca"
+     *  de conexion forma parte de su clave de dedup por esto). */
+    private volatile String lastActivityJson;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
@@ -46,6 +65,24 @@ public final class DiscordRichPresenceClient implements Closeable {
         }
     });
 
+    /**
+     * Demonio de mantenimiento (patron de Cinnabar/discord-presence):
+     * mientras Discord esta cerrado reintenta la conexion cada 15 s y,
+     * cuando logra reconectar, reenvia la ultima actividad; con la
+     * conexion viva drena los frames entrantes para contestar Ping con
+     * Pong (sin respuesta, Discord puede cerrar el socket) y detectar
+     * los Close del servidor.
+     */
+    private final ScheduledExecutorService keepalive =
+            Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "CreadorCraft-DiscordKeepAlive");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+
     private Transport transport;
 
     public DiscordRichPresenceClient(String applicationId) {
@@ -53,6 +90,12 @@ public final class DiscordRichPresenceClient implements Closeable {
             throw new IllegalArgumentException("applicationId no puede estar vacio");
         }
         this.applicationId = applicationId.trim();
+        keepalive.scheduleWithFixedDelay(new Runnable() {
+            @Override
+            public void run() {
+                keepaliveTick();
+            }
+        }, KEEPALIVE_PERIOD_SECONDS, KEEPALIVE_PERIOD_SECONDS, TimeUnit.SECONDS);
     }
 
     public boolean isEnabled() {
@@ -133,17 +176,26 @@ public final class DiscordRichPresenceClient implements Closeable {
         executor.execute(new Runnable() {
             @Override
             public void run() {
-                if (!enabled.get()) {
-                    return;
+                try {
+                    if (!enabled.get()) {
+                        return;
+                    }
+                    String payload = buildSetActivityJson(
+                            details, state, largeImageKey, largeImageText,
+                            startTimestampSeconds, buttonLabel, buttonUrl
+                    );
+                    /* Guardar ANTES de conectar: si Discord aun no esta
+                     * (juego abierto primero), el demonio reenviara esta
+                     * actividad en cuanto lo detecte. */
+                    lastActivityJson = payload;
+                    if (!ensureConnected()) {
+                        return;
+                    }
+                    sendFrame(OP_FRAME, payload);
+                } catch (Throwable ignored) {
+                    /* Nunca matar el hilo del executor: un Error (p. ej.
+                     * UnsatisfiedLinkError del JNI) solo cuesta este envio. */
                 }
-                if (!ensureConnected()) {
-                    return;
-                }
-                String payload = buildSetActivityJson(
-                        details, state, largeImageKey, largeImageText,
-                        startTimestampSeconds, buttonLabel, buttonUrl
-                );
-                sendFrame(OP_FRAME, payload);
             }
         });
     }
@@ -152,14 +204,18 @@ public final class DiscordRichPresenceClient implements Closeable {
      * Limpia la actividad mostrada en Discord sin cerrar el cliente.
      */
     public void clearPresence() {
+        lastActivityJson = null;
         executor.execute(new Runnable() {
             @Override
             public void run() {
-                if (!connected.get() || transport == null) {
-                    return;
+                try {
+                    if (!connected.get() || transport == null) {
+                        return;
+                    }
+                    String payload = buildClearActivityJson();
+                    sendFrame(OP_FRAME, payload);
+                } catch (Throwable ignored) {
                 }
-                String payload = buildClearActivityJson();
-                sendFrame(OP_FRAME, payload);
             }
         });
     }
@@ -180,8 +236,33 @@ public final class DiscordRichPresenceClient implements Closeable {
     @Override
     public void close() {
         enabled.set(false);
+        keepalive.shutdownNow();
         disconnectQuietly();
         executor.shutdownNow();
+    }
+
+    /**
+     * Un ciclo del demonio (ver campo keepalive). Nunca lanza: una
+     * excepcion aqui cancelaria la tarea programada para siempre.
+     */
+    private void keepaliveTick() {
+        try {
+            if (!enabled.get()) {
+                return;
+            }
+            synchronized (this) {
+                if (connected.get() && transport != null && isTransportOpen(transport)) {
+                    drainInboundFrames();
+                } else if (lastActivityJson != null) {
+                    /* Discord aparecio (o volvio): reconectar y reenviar
+                     * la ultima actividad aunque la web no diga nada. */
+                    if (ensureConnected()) {
+                        sendFrame(OP_FRAME, lastActivityJson);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private synchronized boolean ensureConnected() {
@@ -196,22 +277,107 @@ public final class DiscordRichPresenceClient implements Closeable {
         }
 
         this.transport = opened;
+        /* Handshake EXACTO de la libreria oficial: {"v":1,"client_id":...} */
         String handshake = "{\"v\":1,\"client_id\":\"" + escapeJson(applicationId) + "\"}";
         if (!sendFrame(OP_HANDSHAKE, handshake)) {
             disconnectQuietly();
             return false;
         }
 
-        // Lectura no bloqueante/rapida opcional para drenar READY si esta disponible
-        try {
-            if (transport.available() > 0) {
-                readFrameHeaderAndDiscard();
+        /* Esperar el READY (llega como Frame; la lib oficial lo consume
+         * antes de considerarse conectada). Solo donde la lectura puede
+         * sondearse sin bloquear (sockets Unix); en los pipes de Windows
+         * RandomAccessFile no expone available() y se sigue el patron
+         * fire-and-forget de las librerias Java puras. Un Close durante
+         * la espera o un timeout descartan la conexion (el demonio
+         * reintentara en el proximo ciclo). */
+        if (transport.canPollReadable()) {
+            int reply = awaitHandshakeReply(HANDSHAKE_TIMEOUT_MS);
+            if (reply == OP_CLOSE) {
+                disconnectQuietly();
+                return false;
             }
-        } catch (IOException ignored) {
+            if (reply < 0) {
+                /* Sin READY a tiempo: conexion a medias, no confiable. */
+                disconnectQuietly();
+                return false;
+            }
         }
 
         connected.set(true);
         return true;
+    }
+
+    /**
+     * Espera acotada del primer frame tras el handshake. Devuelve el
+     * opcode leido, OP_PING si contesto un ping y siguio esperando, o
+     * -1 si el plazo vencio.
+     */
+    private int awaitHandshakeReply(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                if (transport.available() < 8) {
+                    sleepQuietly(50L);
+                    continue;
+                }
+                byte[] headerBytes = transport.readExact(8);
+                ByteBuffer header = ByteBuffer.wrap(headerBytes).order(ByteOrder.LITTLE_ENDIAN);
+                int opcode = header.getInt();
+                int length = header.getInt();
+                if (length > 0 && length < 1024 * 1024) {
+                    transport.readExact(length);
+                }
+                if (opcode == OP_PING) {
+                    /* El READY puede venir detras de un ping. */
+                    sendFrame(OP_PONG, "{}");
+                    continue;
+                }
+                return opcode;
+            } catch (Throwable t) {
+                return -1;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Drenaje no bloqueante de los frames ya recibidos (conexion viva):
+     * contesta Ping con Pong, detecta Close (desconexion limpia) y
+     * descarta el resto (READY/acks de comandos).
+     */
+    private synchronized void drainInboundFrames() {
+        Transport t = transport;
+        if (t == null) {
+            return;
+        }
+        try {
+            while (t.available() >= 8) {
+                byte[] headerBytes = t.readExact(8);
+                ByteBuffer header = ByteBuffer.wrap(headerBytes).order(ByteOrder.LITTLE_ENDIAN);
+                int opcode = header.getInt();
+                int length = header.getInt();
+                if (length > 0 && length < 1024 * 1024) {
+                    t.readExact(length);
+                }
+                if (opcode == OP_PING) {
+                    sendFrame(OP_PONG, "{}");
+                } else if (opcode == OP_CLOSE) {
+                    disconnectQuietly();
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+            disconnectQuietly();
+        }
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**
@@ -285,16 +451,6 @@ public final class DiscordRichPresenceClient implements Closeable {
         }
     }
 
-    private void readFrameHeaderAndDiscard() throws IOException {
-        byte[] headerBytes = transport.readExact(8);
-        ByteBuffer header = ByteBuffer.wrap(headerBytes).order(ByteOrder.LITTLE_ENDIAN);
-        header.getInt(); // opcode
-        int length = header.getInt();
-        if (length > 0 && length < 1024 * 1024) {
-            transport.readExact(length);
-        }
-    }
-
     private Transport openFirstAvailableTransport() {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (os.contains("win")) {
@@ -302,7 +458,9 @@ public final class DiscordRichPresenceClient implements Closeable {
                 String pipe = "\\\\.\\pipe\\discord-ipc-" + i;
                 try {
                     return new WindowsPipeTransport(pipe);
-                } catch (IOException ignored) {
+                } catch (Throwable ignored) {
+                    /* Incluye "All pipe instances are busy" y cualquier
+                     * Error: se prueba el siguiente pipe (0-9). */
                 }
             }
             return null;
@@ -316,7 +474,9 @@ public final class DiscordRichPresenceClient implements Closeable {
                 }
                 try {
                     return UnixSocketTransport.open(f);
-                } catch (Exception ignored) {
+                } catch (Throwable ignored) {
+                    /* Socket ocupado por otro cliente, permisos, o un
+                     * Error del JNI de junixsocket: siguiente candidato. */
                 }
             }
         }
@@ -334,8 +494,10 @@ public final class DiscordRichPresenceClient implements Closeable {
         if (xdg != null && !xdg.isEmpty()) {
             // Flatpak Discord
             dirs.add(join(xdg, "app/com.discordapp.Discord"));
-            // Snap Discord (variantes comunes)
+            // Snap Discord (variantes comunes; canary incluida — la lib
+            // de Cinnabar sondea las mismas rutas)
             dirs.add(join(xdg, "snap.discord"));
+            dirs.add(join(xdg, "snap.discord-canary"));
             dirs.add(join(xdg, "snap.discord/.config"));
         }
 
@@ -453,6 +615,9 @@ public final class DiscordRichPresenceClient implements Closeable {
 
     private interface Transport extends Closeable {
         boolean isOpen();
+        /** ¿Se puede sondear la lectura sin bloquear? (espera del READY
+         *  y drenaje del demonio; en los pipes de Windows no.) */
+        boolean canPollReadable();
         int available() throws IOException;
         void write(byte[] bytes) throws IOException;
         void flush() throws IOException;
@@ -470,6 +635,11 @@ public final class DiscordRichPresenceClient implements Closeable {
         @Override
         public boolean isOpen() {
             return open;
+        }
+
+        @Override
+        public boolean canPollReadable() {
+            return false;
         }
 
         @Override
@@ -559,6 +729,11 @@ public final class DiscordRichPresenceClient implements Closeable {
             } catch (Throwable ignored) {
                 return false;
             }
+        }
+
+        @Override
+        public boolean canPollReadable() {
+            return true;
         }
 
         @Override
