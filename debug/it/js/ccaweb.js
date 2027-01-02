@@ -3024,6 +3024,22 @@
             'CreadorCraft Adventure Client v' +
             ((CCAW.config && CCAW.config.version) || '1.0.0'));
 
+        /* Repo de F-Droid (Acerca de): SOLO en Android — allí es donde
+         * el APK se distribuye por el repo F-Droid de Creadores Program
+         * (CreaProFDR). Detección por el byte de plataforma oficial de
+         * LoginDatapacket (misma cadena que muestra "Plataforma"). */
+        var fdRow = $('about-fdroid-row');
+        if (fdRow) {
+            var isAndroid = false;
+            try {
+                isAndroid = CCAW.proto.platformInfo().id ===
+                    CCAW.proto.PLATFORM.ANDROID;
+            } catch (e) { isAndroid = false; }
+            try {
+                fdRow.style.display = isAndroid ? '' : 'none';
+            } catch (e2) { /* estilos bloqueados: fila queda oculta */ }
+        }
+
         /* Estado del servicio de cuentas (wakeup de la API de auth). */
         var authEl = $('auth-state');
         if (authEl) {
