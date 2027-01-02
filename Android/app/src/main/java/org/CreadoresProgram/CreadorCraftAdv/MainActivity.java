@@ -3,9 +3,11 @@ package org.CreadoresProgram.CreadorCraftAdv;
 import android.app.Activity;
 import android.content.ComponentCallbacks2;
 import android.content.Context;
+import android.content.Intent;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.http.SslError;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.security.KeyChain;
@@ -128,6 +130,10 @@ public class MainActivity extends Activity {
                 if(url == null || url.startsWith(URL_BASE)){
                     return false;
                 }
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                try{
+                    MainActivity.this.startActivity(intent);
+                }catch(Exception e){}
                 return true;
             }
             @Override
