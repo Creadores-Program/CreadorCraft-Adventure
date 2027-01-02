@@ -15,3 +15,4 @@ Android/app/CreadorCraft.keystore
 java/target/*
 # jfxrt.jar descargado en CI solo para compilar (no se commitea)
 java/libs/
+.vscode/*
